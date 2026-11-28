@@ -1,5 +1,7 @@
 # Fantasy SGP System - Technical Documentation
 
+For local tests, required PR checks, and Cloud Build test gates, see [TESTING.md](TESTING.md).
+
 ---
 
 ## Table of Contents

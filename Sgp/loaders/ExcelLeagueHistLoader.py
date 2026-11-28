@@ -56,4 +56,5 @@ class ExcelLeagueHistLoader(ILeagueDataLoader):
             out[key] = (repl_val, std_val)
 
         self.data = out
+        return out
 
