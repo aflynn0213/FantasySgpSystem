@@ -1,5 +1,7 @@
 # 🔹 Ignore the virtual environment (since we install dependencies in Docker)
 sgp_venv/
+.pytest_cache/
+.review-*/
 
 # 🔹 Ignore compiled Python files
 __pycache__/

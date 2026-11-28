@@ -11,6 +11,18 @@ options:
   requestedVerifyOption: VERIFIED
 
 steps:
+  # Fail before building, pushing, or deploying when the test suite fails.
+  - id: python-tests
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        python -m pip install --no-cache-dir -r requirements.txt
+        python -m pip check
+        python -m pytest -q tests
+
   # ── Step 1: Build & push the job image with layer caching ───────────────
   - name: gcr.io/cloud-builders/docker
     entrypoint: bash
