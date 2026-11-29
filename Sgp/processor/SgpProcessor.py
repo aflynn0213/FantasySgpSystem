@@ -5,7 +5,7 @@ import os
 from openpyxl import load_workbook
 from openpyxl.styles import Font
 
-from utils.common_utils import build_config_hitter_counts, get_pitcher_counts, get_position_priority, get_repo_root, is_gcs_enabled, upload_to_bucket, validate_export_columns
+from utils.common_utils import build_config_hitter_counts, get_pitcher_counts, get_position_priority, get_repo_root, is_gcs_enabled, upload_to_bucket, publish_dataset, validate_export_columns
 
 class SgpProcessor:
     def __init__(self, sgp_hitters, sgp_pitchers, ip_adj=None):
@@ -298,10 +298,8 @@ class SgpProcessor:
 
         wb.save(file_name)
 
-        if is_gcs_enabled():
-            gcs_blob_path = f"results/{base_name}"
-            upload_to_bucket(file_name, gcs_blob_path)
-            print(f"[GCS] Uploaded {base_name}")
+        gcs_blob_path = f"results/{base_name}"
+        publish_dataset(file_name, gcs_blob_path)
 
         print(f"Exported SGP Results to {file_name}")
         return base_name

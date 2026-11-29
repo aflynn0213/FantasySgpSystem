@@ -30,7 +30,7 @@ from utils.docker_running import is_running_in_docker
 from utils.common_utils import (download_fangraphs_csv, 
                                 download_from_bucket, 
                                 debug_docker_selenium, 
-                                upload_to_bucket)
+                                publish_dataset)
 
 
 
@@ -214,7 +214,7 @@ def main():
         download_fangraphs_csv(DOWNLOAD_FOLDER, driver, url, save_path)
 
         # Upload to GCS
-        upload_to_bucket(save_path, gcs_blob_name)
+        publish_dataset(save_path, gcs_blob_name)
         
     if not is_running_in_docker():
         time.sleep(15)  # Ensure all downloads are complete

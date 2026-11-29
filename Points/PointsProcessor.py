@@ -13,7 +13,7 @@ import numpy as np
 from openpyxl import load_workbook
 from openpyxl.styles import Font
 
-from utils.common_utils import build_config_hitter_counts, get_auction_dollars_spread, get_pitcher_counts, get_position_priority, get_repo_root, is_gcs_enabled, upload_to_bucket, validate_export_columns
+from utils.common_utils import build_config_hitter_counts, get_auction_dollars_spread, get_pitcher_counts, get_position_priority, get_repo_root, is_gcs_enabled, upload_to_bucket, publish_dataset, validate_export_columns
 
 
 class PointsProcessor:
@@ -372,10 +372,8 @@ class PointsProcessor:
 
         wb.save(file_name)
 
-        if is_gcs_enabled():
-            gcs_blob_path = f"results/{base_name}"
-            upload_to_bucket(file_name, gcs_blob_path)
-            print(f"[GCS] Uploaded {base_name}")
+        gcs_blob_path = f"results/{base_name}"
+        publish_dataset(file_name, gcs_blob_path)
 
         print(f"Exported Points Results to {file_name}")
         return base_name

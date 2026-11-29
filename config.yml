@@ -2,6 +2,11 @@
 
 # Set to false on machines without GCS credentials to skip all uploads/downloads.
 use_gcs: true
+write_database: false
+publication:
+  season: null
+  projection_system: null
+  period: null
 
 defaults:
   weeks_in_season:  26

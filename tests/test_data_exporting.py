@@ -8,7 +8,7 @@ from utils import inseason_export_sgp
 
 def test_export_sgp_writes_expected_sheet_and_filename(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(inseason_export_sgp, "get_repo_root", lambda: str(tmp_path))
-    monkeypatch.setattr(inseason_export_sgp, "upload_to_bucket", lambda *_args: None)
+    monkeypatch.setattr(inseason_export_sgp, "publish_dataset", lambda *_args, **_kwargs: None)
     data = pd.DataFrame(
         {
             "Name": ["Player"],
