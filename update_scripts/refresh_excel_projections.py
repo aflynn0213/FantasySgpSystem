@@ -16,9 +16,8 @@ from selenium.webdriver.common.keys import Keys
 from webdriver_manager.chrome import ChromeDriverManager
 from dotenv import load_dotenv
 
-from google.cloud import storage
 from utils.docker_running import is_running_in_docker
-from utils.common_utils import get_repo_root
+from utils.common_utils import get_repo_root, publish_dataset
 
 # ---------------------------------------------------------------------------
 # Config
@@ -273,8 +272,7 @@ def download_fangraphs_csv(driver, url, save_path):
         print("Clicking 'Export Data' button via JavaScript...")
         driver.execute_script("arguments[0].click();", export_button)
     except Exception as e:
-        print(f"[ERROR] Could not find or click the 'Export Data' button: {e}")
-        return
+        raise RuntimeError("Projection export download failed") from e
 
     # Wait for the file to download
     time.sleep(10)  
@@ -289,8 +287,7 @@ def download_fangraphs_csv(driver, url, save_path):
     csv_file = next((f for f in files if f.endswith(".csv")), None)
 
     if not csv_file:
-        print("[ERROR] No CSV file found after download.")
-        return
+        raise RuntimeError("No downloaded projection CSV found")
 
     csv_path = os.path.join(DOWNLOAD_FOLDER, csv_file)
     print(f"Downloaded file: {csv_path}")
@@ -423,17 +420,6 @@ def wait_for_selenium(timeout=1500):
     print("[ERROR] Selenium did not start in time. Exiting...")
     exit(1)
 
-def upload_to_bucket(local_file_path, gcs_blob_name, bucket_name="fantasysgpsystem-outputs"):
-    try:
-        client = storage.Client()
-        bucket = client.bucket(bucket_name)
-        blob = bucket.blob(gcs_blob_name)
-        blob.upload_from_filename(local_file_path)
-        print(f"Uploaded to GCS: gs://{bucket_name}/{gcs_blob_name}")
-    except Exception as e:
-        print(f"Failed to upload {local_file_path} to GCS: {e}")
-        
-            
 def main():
     # **Detect if running inside Docker**
     running_in_docker = is_running_in_docker()
@@ -473,7 +459,7 @@ def main():
         else:
             # Auction-calculator exports remain on Selenium for this migration.
             download_fangraphs_csv(driver, url, save_path)
-        upload_to_bucket(save_path, gcs_blob_name)
+        publish_dataset(save_path, gcs_blob_name, projection_system=filename.rsplit("_", 1)[-1])
         
     print("\n Done!")
     driver.quit()

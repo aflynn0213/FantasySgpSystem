@@ -3,7 +3,7 @@ from google.cloud import storage
 import os
 import pandas as pd
 
-from utils.common_utils import upload_to_bucket, get_repo_root
+from utils.common_utils import publish_dataset, get_repo_root
 
 hitter_export_cols = ['PA', 'SGP_R', 'SGP_HR', 'SGP_RBI', 'SGP_SB', 'SGP_OBP', 'SGP_SLG', 'Total_SGP_wSB', 'Total_SGP']
 pitcher_export_cols = ['IP', 'GS', 'SGP_SO', 'SGP_QS', 'SGP_SV_HLD', 'SGP_ERA', 'SGP_WHIP', 'SGP_K/BB', 'Total_SGP']
@@ -48,7 +48,7 @@ def export_sgp(df,sb,dir,player_type):
         df[export_cols].to_excel(writer, sheet_name=player_type, index=False)
     
     gcs_blob_path = f"results/{file_name}"
-    upload_to_bucket(full_path, gcs_blob_path)
+    publish_dataset(full_path, gcs_blob_path)
 
         
     return file_name
@@ -104,6 +104,6 @@ def export_points(df, sb, dir, player_type):
         df[export_cols].to_excel(writer, sheet_name=player_type, index=False)
 
     gcs_blob_path = f"results/{file_name}"
-    upload_to_bucket(full_path, gcs_blob_path)
+    publish_dataset(full_path, gcs_blob_path)
 
     return file_name

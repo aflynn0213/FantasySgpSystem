@@ -56,8 +56,7 @@ def download_fangraphs_csv(DOWNLOAD_FOLDER, driver, url, save_path, retries=3):
             print("Retrying download...")
             return download_fangraphs_csv(DOWNLOAD_FOLDER, driver, url, save_path, retries=retries-1)
         else:
-            print("[!] Max retries reached. Skipping this file.")
-            return
+            raise RuntimeError("Projection export download failed") from e
         
     # Wait for the file to download
     time.sleep(10)
@@ -75,8 +74,7 @@ def download_fangraphs_csv(DOWNLOAD_FOLDER, driver, url, save_path, retries=3):
     csv_file = next((f for f in files if f.endswith(".csv")), None)
 
     if not csv_file:
-        print("[ERROR] No CSV file found after download.")
-        return
+        raise RuntimeError("No downloaded CSV found")
 
     csv_path = os.path.join(DOWNLOAD_FOLDER, csv_file)
     print(f"Downloaded file: {csv_path}")
@@ -124,18 +122,47 @@ def upload_debug_file(local_path, gcs_path, bucket_name="your-debug-bucket-name"
 
 
 def upload_to_bucket(local_file_path, gcs_blob_name, bucket_name="fantasysgpsystem-outputs"):
+    """Upload a file to GCS when enabled; propagate upload failures."""
     if not is_gcs_enabled():
         print(f"[GCS disabled] Skipping upload of {local_file_path}")
         return
-    try:
-        from google.cloud import storage  # lazy import
-        client = storage.Client()
-        bucket = client.bucket(bucket_name)
-        blob = bucket.blob(gcs_blob_name)
-        blob.upload_from_filename(local_file_path)
-        print(f"Uploaded to GCS: gs://{bucket_name}/{gcs_blob_name}")
-    except Exception as e:
-        print(f"Failed to upload {local_file_path} to GCS: {e}")
+    from google.cloud import storage
+    storage.Client().bucket(bucket_name).blob(gcs_blob_name).upload_from_filename(local_file_path)
+    print(f"Uploaded to GCS: gs://{bucket_name}/{gcs_blob_name}")
+
+
+def publish_dataset(local_file_path, source_path, bucket_name="fantasysgpsystem-outputs", *,
+                    season=None, projection_system=None, period=None):
+    """Publish enabled destinations and raise on any failure."""
+    cfg = load_config()
+    result = {"gcs": "skipped", "database": "skipped", "run_id": None}
+    def publish_gcs():
+        upload_to_bucket(local_file_path, source_path, bucket_name)
+        if is_gcs_enabled():
+            result["gcs"] = "successful"
+    if cfg.get("write_database", False):
+        from db_store import get_engine, initialize, ingest_file, MIRRORED_PREFIXES
+        if not source_path.startswith(MIRRORED_PREFIXES):
+            raise ValueError(f"Unsupported dataset path: {source_path}")
+        context = cfg.get("publication", {})
+        try:
+            engine = get_engine()
+            try:
+                initialize(engine)
+                result["run_id"] = ingest_file(
+                    engine, local_file_path, source_path,
+                    season=season if season is not None else context.get("season"),
+                    projection_system=projection_system or context.get("projection_system"),
+                    period=period or context.get("period"), before_success=publish_gcs)
+                result["database"] = "successful"
+            finally:
+                engine.dispose()
+        except Exception as exc:
+            raise RuntimeError(f"Publication failed for {source_path}; GCS status: {result['gcs']}") from exc
+    else:
+        publish_gcs()
+    return result
+
 
 def get_repo_root() -> str:
     if os.environ.get("RUNNING_IN_DOCKER"):
