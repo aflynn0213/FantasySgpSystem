@@ -4,6 +4,8 @@ __pycache__/
 processor/__pycache__/
 LeagueStatsSGPInvest.xlsx
 sgp_venv/
+.pytest_cache/
+.review-*/
 .env
 auction_calculator_exports/
 projections/
