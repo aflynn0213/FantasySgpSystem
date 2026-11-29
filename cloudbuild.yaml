@@ -13,7 +13,7 @@ options:
 steps:
   # Fail before building, pushing, or deploying when the test suite fails.
   - id: python-tests
-    name: python:3.12-slim
+    name: python:3.15-slim
     entrypoint: bash
     args:
       - -c

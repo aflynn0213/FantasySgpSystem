@@ -4,7 +4,7 @@ import sys
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import time
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 import pandas as pd
 import requests
 import yaml
@@ -207,16 +207,18 @@ def build_auction_url(proj: str, player_type: str, cfg: dict = None) -> str:
 # (points:    hitters=R,HR,RBI,SB,OBP,SLG  pitchers=QS,SV_HLD,SO,ERA,WHIP,K/BB)
 # ─────────────────────────────────────────────────────────────────────────────
 PROJECTIONS_URLS = {
-    "fangraphs_hitting_atc":    "https://www.fangraphs.com/projections?type=atc&stats=bat&pos=all",
+    #"fangraphs_hitting_atc":    "https://www.fangraphs.com/projections?type=atc&stats=bat&pos=all",
+    "fangraphs_hitting_oopsy":  "https://www.fangraphs.com/projections?type=oopsy&stats=bat&pos=all",
     #"fangraphs_hitting_batx":   "https://www.fangraphs.com/projections?pos=all&stats=bat&type=thebatx",
-    "fangraphs_pitching_atc":   "https://www.fangraphs.com/projections?type=atc&stats=pit&pos=all",
+    #"fangraphs_pitching_atc":   "https://www.fangraphs.com/projections?type=atc&stats=pit&pos=all",
     "fangraphs_pitching_oopsy": "https://www.fangraphs.com/projections?type=oopsy&stats=pit&pos=all",
     #"fangraphs_pitching_batx":  "https://www.fangraphs.com/projections?type=thebat&stats=pit&pos=all",
 
     # Auction-calculator URLs — generated from config.yml (teams, positions, categories, budget).
-    "auc_calc_hitting_atc":    build_auction_url("atc",     "bat"),
+    #"auc_calc_hitting_atc":    build_auction_url("atc",     "bat"),
+    "auc_calc_hitting_oopsy":  build_auction_url("oopsy",   "bat"),
     #"auc_calc_hitting_batx":  build_auction_url("thebatx", "bat"),
-    "auc_calc_pitching_atc":   build_auction_url("atc",     "pit"),
+    #"auc_calc_pitching_atc":   build_auction_url("atc",     "pit"),
     "auc_calc_pitching_oopsy": build_auction_url("oopsy",   "pit"),
     #"auc_calc_pitching_batx": build_auction_url("thebatx", "pit"),
 }
@@ -299,6 +301,110 @@ def download_fangraphs_csv(driver, url, save_path):
     os.remove(csv_path)
     print(f"File saved: {save_path}")
 
+
+def _fangraphs_projection_api_request(driver, page_url):
+    """Fetch a FanGraphs projection export using the logged-in browser session.
+
+    FanGraphs protects direct non-browser requests with Cloudflare.  Reusing the
+    Selenium cookies keeps this request authenticated without persisting session
+    credentials or cookies to disk.  The caller is responsible for handling a
+    failed request by falling back to the existing Selenium CSV exporter.
+    """
+    page_query = parse_qs(urlsplit(page_url).query)
+    projection_type = page_query.get("type", [None])[0]
+    stats = page_query.get("stats", [None])[0]
+
+    if not projection_type or stats not in {"bat", "pit"}:
+        raise ValueError(f"Unable to derive projection parameters from URL: {page_url}")
+
+    # Establish the page context and any current Cloudflare/browser cookies
+    # before handing the request to requests.Session.
+    driver.get(page_url)
+
+    session = requests.Session()
+    for cookie in driver.get_cookies():
+        cookie_kwargs = {
+            "path": cookie.get("path", "/"),
+        }
+        if cookie.get("domain"):
+            cookie_kwargs["domain"] = cookie["domain"]
+        session.cookies.set(cookie["name"], cookie["value"], **cookie_kwargs)
+
+    user_agent = driver.execute_script("return navigator.userAgent")
+    session.headers.update({
+        "Accept": "application/json, text/plain, */*",
+        "Referer": page_url,
+        "User-Agent": user_agent,
+    })
+
+    response = session.get(
+        "https://www.fangraphs.com/api/projections",
+        params={
+            "type": projection_type,
+            "stats": stats,
+            "pos": page_query.get("pos", ["all"])[0],
+            "team": page_query.get("team", [0])[0],
+            "players": page_query.get("players", [0])[0],
+            "lg": page_query.get("lg", ["all"])[0],
+            "download": 1,
+        },
+        timeout=60,
+    )
+
+    content_type = response.headers.get("Content-Type", "").lower()
+    if response.status_code == 403:
+        raise RuntimeError("FanGraphs/Cloudflare rejected the projection API request")
+    if response.status_code >= 400:
+        raise RuntimeError(f"FanGraphs projection API returned HTTP {response.status_code}")
+    if "json" not in content_type:
+        raise RuntimeError(
+            f"FanGraphs projection API returned unexpected content type: {content_type}"
+        )
+
+    payload = response.json()
+    if isinstance(payload, list):
+        rows = payload
+    elif isinstance(payload, dict):
+        rows = next(
+            (payload[key] for key in ("data", "rows", "players") if isinstance(payload.get(key), list)),
+            None,
+        )
+    else:
+        rows = None
+
+    if not rows:
+        raise RuntimeError("FanGraphs projection API returned no player rows")
+
+    return pd.DataFrame(rows)
+
+
+def download_fangraphs_json(driver, url, save_path):
+    """Download a projection JSON payload and save it in the existing Excel format."""
+    print(f"Fetching projection JSON from: {url}")
+    df = _fangraphs_projection_api_request(driver, url)
+
+    # Match the column names consumed by ExcelProjectionLoader and the SGP code.
+    df = df.rename(columns={"PlayerName": "Name"})
+    if "PlayerId" not in df.columns:
+        if "playerid" in df.columns:
+            df = df.rename(columns={"playerid": "PlayerId"})
+        elif "playerids" in df.columns:
+            df = df.rename(columns={"playerids": "PlayerId"})
+    if "playerids" in df.columns and "PlayerId" in df.columns:
+        df = df.drop(columns=["playerids"])
+
+    required = {"Name", "PlayerId"}
+    missing = required.difference(df.columns)
+    if missing:
+        raise RuntimeError(
+            f"FanGraphs projection API response is missing required columns: {sorted(missing)}"
+        )
+
+    df["PlayerId"] = df["PlayerId"].astype(str)
+    df.to_excel(save_path, index=False)
+    print(f"Projection JSON saved: {save_path} ({len(df)} rows)")
+
+
 def wait_for_selenium(timeout=1500):
     """Wait for Selenium Grid to be available."""
     print("Waiting for Selenium Grid to be ready...")
@@ -357,7 +463,16 @@ def main():
         print(f"\n Processing: {filename}")
         save_path = os.path.join(SAVE_FOLDER, f"{filename}.xlsx") if "fangraphs" in filename else os.path.join(SAVE_FOLDER_AUC, f"{filename}.xlsx")
         gcs_blob_name = f"projections/{filename}.xlsx" if "fangraphs" in filename else f"auction_calculator_exports/{filename}.xlsx"
-        download_fangraphs_csv(driver, url, save_path)
+        if filename.startswith("fangraphs_"):
+            try:
+                download_fangraphs_json(driver, url, save_path)
+            except Exception as exc:
+                print(f"[WARN] Projection API unavailable for {filename}: {exc}")
+                print("[WARN] Falling back to the existing Selenium CSV exporter.")
+                download_fangraphs_csv(driver, url, save_path)
+        else:
+            # Auction-calculator exports remain on Selenium for this migration.
+            download_fangraphs_csv(driver, url, save_path)
         upload_to_bucket(save_path, gcs_blob_name)
         
     print("\n Done!")

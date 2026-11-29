@@ -80,7 +80,7 @@ The system implements an improved SGP calculation methodology that:
 
 ### Key Technologies
 
-- **Backend**: Python 3.12, Pandas, NumPy, Selenium
+- **Backend**: Python 3.15, Pandas, NumPy, Selenium
 - **Frontend**: Streamlit (Python-based web framework)
 - **Data Storage**: Google Cloud Storage (GCS)
 - **Orchestration**: Docker, Google Cloud Run
@@ -1161,7 +1161,7 @@ flowchart TB
 ### Dockerfile.job Architecture
 
 ```dockerfile
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 WORKDIR /FantasySgpSystem
 
@@ -1192,7 +1192,7 @@ RUN mkdir -p /downloads
 ### UI Dockerfile (Streamlit)
 
 ```dockerfile
-FROM python:3.11-slim
+FROM python:3.15-slim
 
 WORKDIR /app
 
@@ -2137,7 +2137,7 @@ gcloud builds submit --timeout=20m
 ```dockerfile
 # Optimize Dockerfile layer order
 # Put rarely-changing operations first
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 # System packages (rarely change)
 RUN apt-get update && apt-get install -y ...
