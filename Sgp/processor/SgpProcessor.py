@@ -61,7 +61,11 @@ class SgpProcessor:
             
             if self.weeks == 26:
                 auc_calc = auc_calc.rename(columns={'POS': 'ELIG'})
-                df = df.merge(auc_calc[['PlayerId', 'ELIG']], on='PlayerId', how='left')
+                # The auction calculator defines the league-specific hitter
+                # universe for full-season replacement-level calculations,
+                # including starts-at-position eligibility rules.
+                # Projection-only players are excluded from that universe.
+                df = df.merge(auc_calc[['PlayerId', 'ELIG']], on='PlayerId', how='inner')
 
                 temp_path = os.path.join(get_repo_root(), 'temp_players.xlsx')
                 df.to_excel(temp_path)
