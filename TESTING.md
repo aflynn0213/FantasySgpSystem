@@ -1,10 +1,10 @@
 # Tests and deployment gates
 
-Use Docker to run the tests with Python 3.12, matching both application images
+Use Docker to run the tests with Python 3.15, matching both application images
 and the GitHub/Cloud Build test jobs. From the repository root in PowerShell:
 
 ```powershell
-docker run --rm --mount "type=bind,source=$($PWD.Path),target=/workspace,readonly" -w /workspace -e PYTHONDONTWRITEBYTECODE=1 python:3.12-slim sh -c "python -m pip install --no-cache-dir -r requirements.txt && python -m pip check && python -m pytest -q tests -p no:cacheprovider --basetemp=/tmp/pytest"
+docker run --rm --mount "type=bind,source=$($PWD.Path),target=/workspace,readonly" -w /workspace -e PYTHONDONTWRITEBYTECODE=1 python:3.15-slim sh -c "python -m pip install --no-cache-dir -r requirements.txt && python -m pip check && python -m pytest -q tests -p no:cacheprovider --basetemp=/tmp/pytest"
 ```
 
 Dependencies and temporary test files live inside the disposable container.
@@ -24,7 +24,7 @@ They do not establish live browser, cloud, or Streamlit compatibility.
 
 `.github/workflows/tests.yml` runs on every pull request, pushes to `master`,
 merge queues, and manual dispatch. It installs `requirements.txt`
-on Python 3.12, checks dependency compatibility, and runs the suite on Linux.
+on Python 3.15, checks dependency compatibility, and runs the suite on Linux.
 It needs no repository secrets.
 
 After pushing the workflow and letting it run once:
