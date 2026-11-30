@@ -16,7 +16,7 @@ Cloud SQL Unix socket. No credentials are stored in config.
 Each file publication gets a UUID run, context, timestamps, status, total row
 count, per-sheet counts, and immutable normalized JSON rows. The initial schema
 uses publication_* tables so it does not overwrite the earlier experimental
-mirror tables. Future schema changes require explicit migrations.
+mirror tables. Schema changes use explicit, ordered migrations.
 `latest_successful_run` filters by source path, season, system, and period.
 Failed or interrupted (running) runs cannot become latest successful runs.
 
@@ -60,3 +60,53 @@ on differences. Duplicate backfills intentionally create new immutable versions.
 Run transaction and publisher tests with `python -m unittest discover -s tests`.
 Tests use SQLite; deployment should also validate connectivity and transactions
 against the target PostgreSQL instance before enabling production writes.
+
+## Schema migrations and deployment order
+
+Use the same release and database environment variables locally and in deployment:
+
+```powershell
+python publication_cli.py migrate
+python publication_cli.py schema-status
+```
+
+`schema-status` reads migration history directly and reports the current and
+expected versions. Missing or incompatible history exits nonzero with both
+versions and an actionable error; the command does not invoke application startup
+initialization. This checks recorded migration history, not physical schema drift:
+manual changes to tables or indexes require a separate schema audit and repair.
+
+Run migrations as an explicit release step with the target database credentials
+and connectivity, before enabling database writes, running backfills, or starting
+the new application release. Cloud Run requires this command in an environment
+with the Cloud SQL socket mounted (or a reachable `DATABASE_URL`). The existing
+Cloud Build pipeline does not provision or migrate Cloud SQL automatically.
+Normal publication and backfill startup only check the recorded schema version;
+they fail with the migration command when it is missing or out of date.
+
+`publication_migrations/v001_initial.py` freezes the initial schema. Add a new
+numbered module and append its `(version, name, upgrade)` entry to `MIGRATIONS`
+in `publication_migrations/runner.py` for each subsequent change. Never edit an
+applied migration. Keep application table definitions in sync with new migrations.
+Version/name history is recorded in `publication_schema_versions`; unknown,
+missing intermediate, or future versions are rejected. Repeated migration runs
+are no-ops. PostgreSQL serializes migration runners with a transaction advisory
+lock and applies DDL and version history in the same transaction.
+
+If a PostgreSQL migration fails, the transaction rolls back and the command exits
+nonzero. Stop the release, fix the unapplied migration, then rerun it. Do not deploy
+the application against a failed or unknown schema. Automatic destructive
+downgrades are not provided: use a reviewed forward recovery migration or restore
+a database backup with the matching application release. SQLite is only for unit
+tests; it does not provide this PostgreSQL transactional-DDL guarantee.
+
+Existing unversioned publication tables are rejected without modifying their data.
+For an installation created by the old runtime initializer, preserve a backup and
+use an empty database/schema, run migrations there, then backfill and verify the
+archived files before switching the application connection. Backfill creates new
+run IDs; retain the old database if its historical run IDs must remain accessible.
+This release does not silently stamp or adopt an existing unversioned schema.
+
+Run `python -m pytest -q tests/test_publication_migrations.py`. Set
+`TEST_DATABASE_URL` to a disposable PostgreSQL database to additionally exercise
+real DDL, initial publication, and failed-migration rollback in isolated schemas.
