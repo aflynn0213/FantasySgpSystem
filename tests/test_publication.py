@@ -46,7 +46,6 @@ class PublicationTests(unittest.TestCase):
     def test_partial_publication_failure_is_explicit(self):
         config = {"use_gcs": True, "write_database": True, "publication": self.context}
         def fail_after_upload(*args, **kwargs):
-            kwargs["before_success"]()
             raise OSError("commit failed")
         with patch.object(common, "load_config", return_value=config), patch.object(db, "get_engine", return_value=self.engine), patch.object(common, "upload_to_bucket") as upload, patch.object(db, "ingest_file", side_effect=fail_after_upload):
             with self.assertRaisesRegex(RuntimeError, "GCS status: successful"):

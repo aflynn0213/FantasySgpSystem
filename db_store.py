@@ -157,9 +157,14 @@ def ingest_file(engine, local_path, source_path, *, season, projection_system, p
             conn.execute(update(runs).where(runs.c.run_id == run_id).values(
                 status="successful", row_count=total, finished_at=datetime.now(timezone.utc)))
     except Exception as exc:
-        with engine.begin() as conn:
-            conn.execute(update(runs).where(runs.c.run_id == run_id).values(
-                status="failed", error=type(exc).__name__, finished_at=datetime.now(timezone.utc)))
+        try:
+            with engine.begin() as conn:
+                conn.execute(update(runs).where(runs.c.run_id == run_id).values(
+                    status="failed", error=type(exc).__name__, finished_at=datetime.now(timezone.utc)))
+        except Exception:
+            # A database outage must not replace the original ingestion failure.
+            # This run may remain running and is excluded from successful reads.
+            exc.add_note("Could not record failed publication status; run may remain running.")
         raise
     return run_id
 
