@@ -19,7 +19,7 @@ class PublicationTests(unittest.TestCase):
             pd.DataFrame({"Name": []}).to_excel(writer, sheet_name="Empty", index=False)
         self.engine = create_engine("sqlite://")
         self.addCleanup(self.engine.dispose)
-        from publication_migrations.runner import migrate
+        from publication.publication_migrations.runner import migrate
         migrate(self.engine)
         db.initialize(self.engine)
         self.context = dict(season=2026, projection_system="atc", period="preseason")

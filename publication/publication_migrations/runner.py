@@ -42,7 +42,7 @@ def check_schema(engine):
         if history != expected:
             raise RuntimeError(
                 f"Publication schema is not current ({_version_details(history, expected)}); "
-                "run python publication_cli.py migrate")
+                "run python publication/publication_cli.py migrate")
         return _version_details(history, expected)
 
 

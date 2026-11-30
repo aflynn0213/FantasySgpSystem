@@ -49,8 +49,8 @@ Runs are per file, not an atomic batch of an entire refresh job.
 Backfill a downloaded historical GCS file (database only; no GCS rewrite):
 
 ```powershell
-python publication_cli.py backfill projections/fangraphs_hitting_atc.xlsx projections/fangraphs_hitting_atc.xlsx --season 2026 --projection-system atc --period preseason
-python publication_cli.py verify RUN_UUID projections/fangraphs_hitting_atc.xlsx
+python publication/publication_cli.py backfill projections/fangraphs_hitting_atc.xlsx projections/fangraphs_hitting_atc.xlsx --season 2026 --projection-system atc --period preseason
+python publication/publication_cli.py verify RUN_UUID projections/fangraphs_hitting_atc.xlsx
 ```
 
 Backfill verifies all normalized row content and counts before reporting success.
@@ -118,8 +118,8 @@ identity can read, consistent with the service's existing access configuration.
 Use the same release and database environment variables locally and in deployment:
 
 ```powershell
-python publication_cli.py migrate
-python publication_cli.py schema-status
+python publication/publication_cli.py migrate
+python publication/publication_cli.py schema-status
 ```
 
 `schema-status` reads migration history directly and reports the current and

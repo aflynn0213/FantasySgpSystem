@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import create_engine, event, inspect, insert, select, text
 
 import publication.db_store as db
-from publication_migrations import runner
+from publication.publication_migrations import runner
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])

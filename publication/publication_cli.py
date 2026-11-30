@@ -21,12 +21,12 @@ def main():
     engine = get_engine()
     try:
         if args.command == "migrate":
-            from publication_migrations.runner import migrate
+            from publication.publication_migrations.runner import migrate
             migrate(engine)
             print("Publication schema is current")
             return
         if args.command == "schema-status":
-            from publication_migrations.runner import check_schema
+            from publication.publication_migrations.runner import check_schema
             try:
                 status = check_schema(engine)
             except RuntimeError as exc:

@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import create_engine, inspect, insert
 
 import publication.publication_cli as cli
-from publication_migrations import runner
+from publication.publication_migrations import runner
 
 
 @pytest.mark.parametrize("state", ["empty", "current", "future"])
