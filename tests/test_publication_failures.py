@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from sqlalchemy import create_engine, select
 
-import db_store as db
+import publication.db_store as db
 from publication_migrations.runner import migrate
 from utils import common_utils as common
 

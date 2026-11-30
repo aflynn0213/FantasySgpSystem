@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import create_engine
 from streamlit.testing.v1 import AppTest
 
-import db_store as db
+import publication.db_store as db
 from UI import database
 
 APP = Path(__file__).resolve().parents[1] / "app.py"

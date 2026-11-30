@@ -1,7 +1,7 @@
 import pytest
 from sqlalchemy import create_engine, inspect, insert
 
-import publication_cli as cli
+import publication.publication_cli as cli
 from publication_migrations import runner
 
 

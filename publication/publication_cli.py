@@ -1,6 +1,6 @@
 """Backfill local archival files and verify immutable publication runs."""
 import argparse
-from db_store import get_engine, initialize, ingest_file, verify_file
+from publication.db_store import get_engine, initialize, ingest_file, verify_file
 
 
 def main():

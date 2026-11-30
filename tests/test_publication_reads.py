@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 from sqlalchemy import create_engine, update
 
-import db_store as db
+import publication.db_store as db
 from test_postgres_integration import postgres
 
 

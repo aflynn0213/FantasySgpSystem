@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pandas as pd
 from sqlalchemy import create_engine, select
-import db_store as db
+import publication.db_store as db
 from utils import common_utils as common
 
 

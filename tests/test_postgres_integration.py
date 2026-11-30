@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, event, insert, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
-import db_store as db
+import publication.db_store as db
 
 
 @pytest.fixture

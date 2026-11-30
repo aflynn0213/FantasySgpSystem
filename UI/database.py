@@ -2,7 +2,7 @@
 import streamlit as st
 from sqlalchemy import text
 
-import db_store
+import publication.db_store as db_store
 
 
 @st.cache_resource

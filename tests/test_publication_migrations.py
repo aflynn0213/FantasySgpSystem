@@ -4,7 +4,7 @@ import uuid
 import pytest
 from sqlalchemy import create_engine, event, inspect, insert, select, text
 
-import db_store as db
+import publication.db_store as db
 from publication_migrations import runner
 
 
