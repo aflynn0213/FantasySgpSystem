@@ -61,7 +61,6 @@ Run transaction and publisher tests with `python -m unittest discover -s tests`.
 Tests use SQLite; deployment should also validate connectivity and transactions
 against the target PostgreSQL instance before enabling production writes.
 
-<<<<<<< HEAD
 ## Streamlit publication browser
 
 The viewer offers **PostgreSQL publications** and **GCS archive** sources.
@@ -114,7 +113,6 @@ connection failures, query failures, empty publications, and empty filter result
 have separate messages. Error messages never display exception text or credentials.
 The UI uses one deployment-level database identity; all viewers can see data that
 identity can read, consistent with the service's existing access configuration.
-=======
 ## Schema migrations and deployment order
 
 Use the same release and database environment variables locally and in deployment:
@@ -164,4 +162,3 @@ This release does not silently stamp or adopt an existing unversioned schema.
 Run `python -m pytest -q tests/test_publication_migrations.py`. Set
 `TEST_DATABASE_URL` to a disposable PostgreSQL database to additionally exercise
 real DDL, initial publication, and failed-migration rollback in isolated schemas.
->>>>>>> origin/master
