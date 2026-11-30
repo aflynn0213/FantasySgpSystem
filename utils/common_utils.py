@@ -131,37 +131,61 @@ def upload_to_bucket(local_file_path, gcs_blob_name, bucket_name="fantasysgpsyst
     print(f"Uploaded to GCS: gs://{bucket_name}/{gcs_blob_name}")
 
 
+class PublicationError(RuntimeError):
+    """A partial publication, with per-destination results and original errors."""
+
+    def __init__(self, source_path, result, errors):
+        self.result = dict(result)
+        self.errors = dict(errors)
+        destinations = ", ".join(errors)
+        super().__init__(f"Publication failed for {source_path} ({destinations}); "
+                         f"GCS status: {result['gcs']}; database status: {result['database']}")
+
+
 def publish_dataset(local_file_path, source_path, bucket_name="fantasysgpsystem-outputs", *,
                     season=None, projection_system=None, period=None):
-    """Publish enabled destinations and raise on any failure."""
+    """Attempt both enabled destinations independently; expose partial failures.
+
+    Retry only the failed destination by disabling the successful destination in
+    config. A database retry appends a new immutable run.
+    """
     cfg = load_config()
+    source_path = str(source_path).replace("\\", "/")
     result = {"gcs": "skipped", "database": "skipped", "run_id": None}
-    def publish_gcs():
-        upload_to_bucket(local_file_path, source_path, bucket_name)
-        if is_gcs_enabled():
-            result["gcs"] = "successful"
+    errors = {}
     if cfg.get("write_database", False):
         from db_store import get_engine, initialize, ingest_file, MIRRORED_PREFIXES
         if not source_path.startswith(MIRRORED_PREFIXES):
             raise ValueError(f"Unsupported dataset path: {source_path}")
+    if cfg.get("use_gcs", False):
+        try:
+            upload_to_bucket(local_file_path, source_path, bucket_name)
+            result["gcs"] = "successful"
+        except Exception as exc:
+            result["gcs"] = "failed"
+            errors["gcs"] = exc
+    if cfg.get("write_database", False):
         context = cfg.get("publication", {})
+        engine = None
         try:
             engine = get_engine()
-            try:
-                initialize(engine)
-                result["run_id"] = ingest_file(
-                    engine, local_file_path, source_path,
-                    season=season if season is not None else context.get("season"),
-                    projection_system=projection_system or context.get("projection_system"),
-                    period=period or context.get("period"), before_success=publish_gcs)
-                result["database"] = "successful"
-            finally:
-                engine.dispose()
+            initialize(engine)
+            result["run_id"] = ingest_file(
+                engine, local_file_path, source_path,
+                season=season if season is not None else context.get("season"),
+                projection_system=projection_system or context.get("projection_system"),
+                period=period or context.get("period"))
+            result["database"] = "successful"
         except Exception as exc:
-            raise RuntimeError(f"Publication failed for {source_path}; GCS status: {result['gcs']}") from exc
-    else:
-        publish_gcs()
+            result["database"] = "failed"
+            errors["database"] = exc
+        finally:
+            if engine is not None:
+                engine.dispose()
+    if errors:
+        raise PublicationError(source_path, result, errors) from next(iter(errors.values()))
     return result
+
 
 
 def get_repo_root() -> str:
