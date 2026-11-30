@@ -21,16 +21,29 @@ def _history(connection):
 def _validate(history):
     expected = [(version, name) for version, name, _ in MIGRATIONS]
     if history != expected[:len(history)] or len(history) > len(expected):
-        raise RuntimeError("Unknown publication schema history; use the matching application release")
+        raise RuntimeError(
+            f"Unknown publication schema history ({_version_details(history, expected)}); "
+            f"observed history: {history!r}; expected history: {expected!r}. "
+            "Use the matching application release")
     return expected
 
 
+def _version_details(history, expected):
+    current = history[-1][0] if history else "none"
+    required = expected[-1][0] if expected else "none"
+    return f"current version: {current}; expected version: {required}"
+
+
 def check_schema(engine):
+    """Validate migration history and return a version summary without schema writes."""
     with engine.connect() as connection:
         history = _history(connection)
         expected = _validate(history)
         if history != expected:
-            raise RuntimeError("Publication schema is not current; run python publication_cli.py migrate")
+            raise RuntimeError(
+                f"Publication schema is not current ({_version_details(history, expected)}); "
+                "run python publication_cli.py migrate")
+        return _version_details(history, expected)
 
 
 def migrate(engine):

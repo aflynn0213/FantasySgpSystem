@@ -70,6 +70,12 @@ python publication_cli.py migrate
 python publication_cli.py schema-status
 ```
 
+`schema-status` reads migration history directly and reports the current and
+expected versions. Missing or incompatible history exits nonzero with both
+versions and an actionable error; the command does not invoke application startup
+initialization. This checks recorded migration history, not physical schema drift:
+manual changes to tables or indexes require a separate schema audit and repair.
+
 Run migrations as an explicit release step with the target database credentials
 and connectivity, before enabling database writes, running backfills, or starting
 the new application release. Cloud Run requires this command in an environment

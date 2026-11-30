@@ -25,10 +25,15 @@ def main():
             migrate(engine)
             print("Publication schema is current")
             return
-        initialize(engine)
         if args.command == "schema-status":
-            print("Publication schema is current")
+            from publication_migrations.runner import check_schema
+            try:
+                status = check_schema(engine)
+            except RuntimeError as exc:
+                parser.exit(1, f"{exc}\n")
+            print(f"Publication schema is current ({status})")
             return
+        initialize(engine)
         if args.command == "backfill":
             run_id = ingest_file(engine, args.local_path, args.source_path,
                                  season=args.season, projection_system=args.projection_system,
