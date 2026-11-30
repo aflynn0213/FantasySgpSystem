@@ -2,7 +2,7 @@
 import os
 import uuid
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
@@ -21,12 +21,16 @@ def postgres():
     parsed = make_url(url)
     if parsed.drivername != "postgresql+pg8000":
         pytest.fail("TEST_DATABASE_URL must use postgresql+pg8000")
-    admin = create_engine(url)
     schema = "test_publication_" + uuid.uuid4().hex
-    engine = create_engine(url)
+    admin = engine = None
+    schema_created = False
+    setup_error = None
     try:
+        admin = create_engine(url)
+        engine = create_engine(url)
         with admin.begin() as conn:
             conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+        schema_created = True
 
         @event.listens_for(engine, "connect")
         def set_schema(connection, _):
@@ -37,11 +41,81 @@ def postgres():
 
         db.metadata.create_all(engine)
         yield engine
+    except BaseException as exc:
+        setup_error = exc
+        raise
     finally:
-        engine.dispose()
-        with admin.begin() as conn:
-            conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
-        admin.dispose()
+        def drop_schema():
+            with admin.begin() as conn:
+                conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+
+        cleanup = []
+        if engine is not None:
+            cleanup.append(engine.dispose)
+        if schema_created:
+            cleanup.append(drop_schema)
+        if admin is not None:
+            cleanup.append(admin.dispose)
+        errors = []
+        for action in cleanup:
+            try:
+                action()
+            except Exception as exc:
+                errors.append(exc)
+        if errors:
+            if setup_error is not None:
+                setup_error.add_note("PostgreSQL fixture cleanup also failed: " +
+                                     ", ".join(type(exc).__name__ for exc in errors))
+            else:
+                raise ExceptionGroup("PostgreSQL fixture cleanup failed", errors)
+
+
+@pytest.mark.parametrize("failure_stage", ["admin_engine", "test_engine", "schema", "tables"])
+def test_postgres_fixture_preserves_setup_error(monkeypatch, failure_stage):
+    monkeypatch.setenv("TEST_DATABASE_URL", "postgresql+pg8000://test:test@localhost/test")
+    admin, engine = MagicMock(), MagicMock()
+    original = RuntimeError("setup failed")
+    engines = [admin, engine]
+    if failure_stage == "admin_engine":
+        engines = [original]
+    elif failure_stage == "test_engine":
+        engines = [admin, original]
+    elif failure_stage == "schema":
+        admin.begin.return_value.__enter__.return_value.execute.side_effect = original
+    admin.dispose.side_effect = OSError("cleanup failed")
+    engine.dispose.side_effect = OSError("cleanup failed")
+    with patch(__name__ + ".create_engine", side_effect=engines), \
+            patch.object(event, "listens_for", return_value=lambda function: function), \
+            patch.object(db.metadata, "create_all", side_effect=original):
+        fixture = postgres.__wrapped__()
+        with pytest.raises(RuntimeError) as caught:
+            next(fixture)
+    assert caught.value is original
+    if failure_stage != "admin_engine":
+        admin.dispose.assert_called_once()
+        assert "cleanup also failed" in original.__notes__[0]
+    if failure_stage in {"schema", "tables"}:
+        engine.dispose.assert_called_once()
+    # A failed CREATE must not trigger a second connection/drop attempt.
+    assert admin.begin.call_count == (2 if failure_stage == "tables" else
+                                      1 if failure_stage == "schema" else 0)
+
+
+def test_postgres_fixture_reports_teardown_failure(monkeypatch):
+    monkeypatch.setenv("TEST_DATABASE_URL", "postgresql+pg8000://test:test@localhost/test")
+    admin, engine = MagicMock(), MagicMock()
+    cleanup_error = OSError("drop failed")
+    admin.begin.return_value.__enter__.return_value.execute.side_effect = [None, cleanup_error]
+    with patch(__name__ + ".create_engine", side_effect=[admin, engine]), \
+            patch.object(event, "listens_for", return_value=lambda function: function), \
+            patch.object(db.metadata, "create_all"):
+        fixture = postgres.__wrapped__()
+        assert next(fixture) is engine
+        with pytest.raises(ExceptionGroup) as caught:
+            next(fixture)
+    assert caught.value.exceptions == (cleanup_error,)
+    engine.dispose.assert_called_once()
+    admin.dispose.assert_called_once()
 
 
 @pytest.fixture
