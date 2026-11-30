@@ -1,3 +1,4 @@
+# Build with: bash UI/build_image.sh -t sgp-viewer
 FROM python:3.15-slim
 
 WORKDIR /app

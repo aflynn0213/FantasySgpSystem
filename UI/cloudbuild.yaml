@@ -34,7 +34,7 @@ steps:
         ls -la
         echo "Building $$IMG:$BUILD_ID and $$IMG:$$DATE_TAG"
 
-        docker build -f UI/Dockerfile -t "$$IMG:$BUILD_ID" -t "$$IMG:$$DATE_TAG" .
+        bash UI/build_image.sh -t "$$IMG:$BUILD_ID" -t "$$IMG:$$DATE_TAG"
         docker push "$$IMG:$BUILD_ID"
         docker push "$$IMG:$$DATE_TAG"
         echo "$$DATE_TAG" > /workspace/DATE_TAG.txt

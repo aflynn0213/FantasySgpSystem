@@ -14,8 +14,7 @@ IMMUTABLE_TAG="${DATE_TAG}-${GIT_SHA}"
 
 # UI (Streamlit)
 UI_SERVICE="sgp-viewer"
-UI_CONTEXT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UI_DOCKERFILE="$UI_CONTEXT/UI/Dockerfile"
+UI_BUILD_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_image.sh"
 UI_SA="sgp-gcs-access@$PROJECT_ID.iam.gserviceaccount.com"
 
 if [[ -f .env ]]; then export $(grep -v '^#' .env | xargs); fi
@@ -37,7 +36,7 @@ gcloud auth configure-docker "${LOCATION}-docker.pkg.dev" --quiet
 IMAGE_BASE="${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}"
 
 echo "[*] Building UI image:  ${IMAGE_BASE}:${IMMUTABLE_TAG} (and ${DATE_TAG})"
-docker build -f "$UI_DOCKERFILE" -t "${IMAGE_BASE}:${IMMUTABLE_TAG}" -t "${IMAGE_BASE}:${DATE_TAG}" "$UI_CONTEXT"
+bash "$UI_BUILD_SCRIPT" -t "${IMAGE_BASE}:${IMMUTABLE_TAG}" -t "${IMAGE_BASE}:${DATE_TAG}"
 docker push "${IMAGE_BASE}:${IMMUTABLE_TAG}"
 docker push "${IMAGE_BASE}:${DATE_TAG}"
 

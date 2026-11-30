@@ -1,8 +1,0 @@
-**
-!db_store.py
-!UI/
-!UI/requirements.txt
-!UI/__init__.py
-!UI/app.py
-!UI/database.py
-!UI/Dockerfile

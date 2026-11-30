@@ -86,16 +86,21 @@ and run from the repository root:
 python -m streamlit run UI/app.py
 ```
 
-Build the UI container from the repository root so it includes the shared reader:
+Build the UI container using its dedicated build helper (Bash or Git Bash):
 
-```powershell
-docker build -f UI/Dockerfile -t sgp-viewer .
+```bash
+bash UI/build_image.sh -t sgp-viewer
 docker run --rm -p 8080:8080 -e DATABASE_URL sgp-viewer
 ```
 
-`UI/Dockerfile.dockerignore` limits the build context to the UI source,
-requirements, and shared database module. The UI Cloud Build configuration and
-deployment script use the same root context. Configure the deployed service's
+`UI/build_image.sh` creates a temporary build folder containing only the UI
+Dockerfile, UI runtime files and requirements, and a copy of the shared
+`db_store.py`. Docker builds from that folder, which is removed when the helper
+exits. The source database module stays in its original location. The UI Cloud
+Build configuration and deployment script both use this helper, with either
+BuildKit or the legacy builder. The job continues using the root `.dockerignore`,
+which excludes `UI/`; the UI build does not use that ignore file.
+Configure the deployed service's
 environment/secrets separately. For Cloud SQL, mount the instance socket and grant
 the service account Cloud SQL access; set `INSTANCE_CONNECTION_NAME`, `DB_USER`,
 `DB_PASSWORD`, and `DB_NAME`. The existing deployment scripts do not provision a

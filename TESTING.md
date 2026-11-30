@@ -82,8 +82,9 @@ These steps deliberately have no `allowFailure` or parallel `waitFor` override.
 
 Both configurations expect the full repository as their source root. For manual
 submissions, run from that root and select `--config=cloudbuild.yaml` or
-`--config=UI/cloudbuild.yaml`. The UI image also builds from the repository root,
-using `-f UI/Dockerfile` so it can include the shared database reader.
+`--config=UI/cloudbuild.yaml`. The UI image uses `bash UI/build_image.sh` to create
+its own temporary build context containing the UI and shared database reader.
+It does not use the job's root build context or ignore rules.
 The UI gate installs both requirement files and runs the backend suite plus
 `UI/tests`. The **Streamlit tests** GitHub Actions job independently installs the
 UI requirements and runs `python -m pytest -q UI/tests`. It checks pagination,
