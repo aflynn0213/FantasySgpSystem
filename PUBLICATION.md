@@ -44,3 +44,51 @@ on differences. Duplicate backfills intentionally create new immutable versions.
 Run transaction and publisher tests with `python -m unittest discover -s tests`.
 Tests use SQLite; deployment should also validate connectivity and transactions
 against the target PostgreSQL instance before enabling production writes.
+
+## Streamlit publication browser
+
+The viewer offers **PostgreSQL publications** and **GCS archive** sources.
+PostgreSQL discovery shows the latest successful run for each source path,
+season, projection system, and period, including its sheets. Failed and running
+runs are excluded. Select a source/context and dataset, then filter by exact
+player ID or case-insensitive name prefix. Rows are fetched in pages of 25–250;
+changing the dataset, player filters, or page size resets to the first page.
+The database CSV download contains only the current filtered page. Use the GCS
+archive view for the existing file viewer and full-file CSV export behavior.
+
+The viewer uses the same `DATABASE_URL` or Cloud SQL environment variables listed
+above; it does not read credentials from forms, repository files, or `config.yml`.
+Supply them through the runtime environment or Secret Manager environment
+bindings. Database reads do not depend on `write_database` being enabled in the UI.
+Use a database role with SELECT access to the publication tables and schema USAGE.
+The viewer never initializes, migrates, or writes the publication schema.
+
+For local use, install `UI/requirements.txt`, supply the database environment,
+and run from the repository root:
+
+```powershell
+python -m streamlit run UI/app.py
+```
+
+Build the UI container from the repository root so it includes the shared reader:
+
+```powershell
+docker build -f UI/Dockerfile -t sgp-viewer .
+docker run --rm -p 8080:8080 -e DATABASE_URL sgp-viewer
+```
+
+`UI/Dockerfile.dockerignore` limits the build context to the UI source,
+requirements, and shared database module. The UI Cloud Build configuration and
+deployment script use the same root context. Configure the deployed service's
+environment/secrets separately. For Cloud SQL, mount the instance socket and grant
+the service account Cloud SQL access; set `INSTANCE_CONNECTION_NAME`, `DB_USER`,
+`DB_PASSWORD`, and `DB_NAME`. The existing deployment scripts do not provision a
+database or assign these database credentials automatically.
+
+The connection pool is shared across Streamlit reruns; metadata and row queries
+are fresh on each interaction or **Refresh publications** click. Restart the
+service after rotating database environment values. Missing configuration,
+connection failures, query failures, empty publications, and empty filter results
+have separate messages. Error messages never display exception text or credentials.
+The UI uses one deployment-level database identity; all viewers can see data that
+identity can read, consistent with the service's existing access configuration.

@@ -14,8 +14,8 @@ IMMUTABLE_TAG="${DATE_TAG}-${GIT_SHA}"
 
 # UI (Streamlit)
 UI_SERVICE="sgp-viewer"
-UI_DOCKERFILE="Dockerfile"
-UI_CONTEXT="ui"
+UI_CONTEXT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+UI_DOCKERFILE="$UI_CONTEXT/UI/Dockerfile"
 UI_SA="sgp-gcs-access@$PROJECT_ID.iam.gserviceaccount.com"
 
 if [[ -f .env ]]; then export $(grep -v '^#' .env | xargs); fi

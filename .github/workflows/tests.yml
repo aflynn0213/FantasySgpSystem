@@ -29,6 +29,21 @@ jobs:
       - name: Run tests
         run: python -m pytest -q tests
 
+  ui-tests:
+    name: Streamlit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: UI/requirements.txt
+      - run: python -m pip install -r UI/requirements.txt pytest
+      - run: python -m pip check
+      - run: python -m pytest -q UI/tests
+
   postgres-tests:
     name: PostgreSQL integration tests
     runs-on: ubuntu-latest

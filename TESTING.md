@@ -82,9 +82,18 @@ These steps deliberately have no `allowFailure` or parallel `waitFor` override.
 
 Both configurations expect the full repository as their source root. For manual
 submissions, run from that root and select `--config=cloudbuild.yaml` or
-`--config=UI/cloudbuild.yaml`. The UI Docker build still uses `UI` as its context.
-The UI gate runs the shared backend tests; its separate Streamlit
-environment is not covered by this suite.
+`--config=UI/cloudbuild.yaml`. The UI image also builds from the repository root,
+using `-f UI/Dockerfile` so it can include the shared database reader.
+The UI gate installs both requirement files and runs the backend suite plus
+`UI/tests`. The **Streamlit tests** GitHub Actions job independently installs the
+UI requirements and runs `python -m pytest -q UI/tests`. It checks pagination,
+filter resets, source/context selection, empty/error states, credential-safe
+messages, and continued GCS viewing using Streamlit's headless AppTest framework.
+Run these tests locally after installing `UI/requirements.txt` and pytest, or in
+a disposable Python container using the same read-only mount shown above.
+Database discovery tests in the backend suite run against SQLite and, when
+`TEST_DATABASE_URL` is set, PostgreSQL. Live GCS, Cloud SQL IAM/socket connectivity,
+and browser rendering still need deployment-environment validation.
 
 Configure deployment triggers for pushes/merges to `master`. Use GitHub Actions
 for PR validation: the Cloud Build configurations also deploy (and the job build
