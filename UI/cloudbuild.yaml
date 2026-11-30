@@ -17,12 +17,11 @@ steps:
       - -c
       - |
         set -euo pipefail
-        python -m pip install --no-cache-dir -r requirements.txt
+        python -m pip install --no-cache-dir -r requirements.txt -r UI/requirements.txt
         python -m pip check
-        python -m pytest -q tests
+        python -m pytest -q tests UI/tests
 
   - name: gcr.io/cloud-builders/docker
-    dir: UI
     entrypoint: bash
     args:
       - -c
@@ -35,7 +34,7 @@ steps:
         ls -la
         echo "Building $$IMG:$BUILD_ID and $$IMG:$$DATE_TAG"
 
-        docker build -t "$$IMG:$BUILD_ID" -t "$$IMG:$$DATE_TAG" .
+        bash UI/build_image.sh -t "$$IMG:$BUILD_ID" -t "$$IMG:$$DATE_TAG"
         docker push "$$IMG:$BUILD_ID"
         docker push "$$IMG:$$DATE_TAG"
         echo "$$DATE_TAG" > /workspace/DATE_TAG.txt

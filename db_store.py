@@ -203,10 +203,34 @@ def verify_file(engine, run_id, local_path):
     return total
 
 
-def list_datasets(engine, prefix=""):
-    statement = select(datasets).order_by(datasets.c.source_path, datasets.c.sheet_name)
+def list_datasets(engine, prefix="", *, season=None, projection_system=None,
+                  period=None, source_path=None, latest_only=True):
+    """List successful publications, latest per source/context by default.
+
+    Rank runs before joining sheets so removed sheets cannot appear as current.
+    """
+    conditions = [runs.c.status == "successful"]
     if prefix:
-        statement = statement.where(datasets.c.source_path.startswith(prefix))
+        conditions.append(runs.c.source_path.startswith(prefix, autoescape=True))
+    for column, value in ((runs.c.season, season), (runs.c.projection_system, projection_system),
+                          (runs.c.period, period), (runs.c.source_path, source_path)):
+        if value is not None:
+            conditions.append(column == value)
+    ranked = select(
+        runs.c.run_id, runs.c.season, runs.c.projection_system, runs.c.period, runs.c.finished_at,
+        func.row_number().over(
+            partition_by=[runs.c.source_path, runs.c.season, runs.c.projection_system, runs.c.period],
+            order_by=[runs.c.finished_at.desc(), runs.c.run_id.desc()],
+        ).label("rank"),
+    ).where(*conditions).subquery()
+    statement = select(datasets, ranked.c.season, ranked.c.projection_system,
+                       ranked.c.period, ranked.c.finished_at).join(
+        ranked, datasets.c.run_id == ranked.c.run_id)
+    if latest_only:
+        statement = statement.where(ranked.c.rank == 1)
+    statement = statement.order_by(datasets.c.source_path, ranked.c.season.desc(),
+                                   ranked.c.projection_system, ranked.c.period,
+                                   ranked.c.finished_at.desc(), datasets.c.sheet_name)
     with engine.connect() as conn:
         return [dict(row._mapping) for row in conn.execute(statement)]
 
