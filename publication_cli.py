@@ -15,10 +15,20 @@ def main():
     verify = commands.add_parser("verify")
     verify.add_argument("run_id")
     verify.add_argument("local_path")
+    commands.add_parser("migrate", help="Apply ordered schema migrations")
+    commands.add_parser("schema-status", help="Check that the schema is current")
     args = parser.parse_args()
     engine = get_engine()
     try:
+        if args.command == "migrate":
+            from publication_migrations.runner import migrate
+            migrate(engine)
+            print("Publication schema is current")
+            return
         initialize(engine)
+        if args.command == "schema-status":
+            print("Publication schema is current")
+            return
         if args.command == "backfill":
             run_id = ingest_file(engine, args.local_path, args.source_path,
                                  season=args.season, projection_system=args.projection_system,

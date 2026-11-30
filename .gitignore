@@ -20,3 +20,4 @@ gcp/sgp-gcs-access.json
 *.dot
 *.png
 eoy/
+.vscode/*
