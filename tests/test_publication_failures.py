@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import create_engine, select
 
 import db_store as db
+from publication_migrations.runner import migrate
 from utils import common_utils as common
 
 
@@ -14,6 +15,7 @@ def setup_publication(tmp_path):
     path = tmp_path / "players.csv"
     pd.DataFrame({"PlayerId": [1], "Name": ["Alice"]}).to_csv(path, index=False)
     engine = create_engine("sqlite://")
+    migrate(engine)
     db.initialize(engine)
     config = {"use_gcs": True, "write_database": True,
               "publication": dict(season=2026, projection_system="atc", period="preseason")}
