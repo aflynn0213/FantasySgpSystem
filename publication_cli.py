@@ -15,9 +15,24 @@ def main():
     verify = commands.add_parser("verify")
     verify.add_argument("run_id")
     verify.add_argument("local_path")
+    commands.add_parser("migrate", help="Apply ordered schema migrations")
+    commands.add_parser("schema-status", help="Check that the schema is current")
     args = parser.parse_args()
     engine = get_engine()
     try:
+        if args.command == "migrate":
+            from publication_migrations.runner import migrate
+            migrate(engine)
+            print("Publication schema is current")
+            return
+        if args.command == "schema-status":
+            from publication_migrations.runner import check_schema
+            try:
+                status = check_schema(engine)
+            except RuntimeError as exc:
+                parser.exit(1, f"{exc}\n")
+            print(f"Publication schema is current ({status})")
+            return
         initialize(engine)
         if args.command == "backfill":
             run_id = ingest_file(engine, args.local_path, args.source_path,

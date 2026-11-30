@@ -78,8 +78,9 @@ def get_engine():
 
 
 def initialize(engine):
-    """Install the initial schema. Subsequent schema changes need migrations."""
-    metadata.create_all(engine)
+    """Require an explicitly migrated schema; never alter it at runtime."""
+    from publication_migrations.runner import check_schema
+    check_schema(engine)
 
 
 def _scalar(value):
