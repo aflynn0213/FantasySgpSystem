@@ -43,7 +43,7 @@ def engine(request, tmp_path):
 
 
 def test_runtime_refuses_empty_schema(engine):
-    with pytest.raises(RuntimeError, match="current version: none; expected version: 1.*publication_cli.py migrate"):
+    with pytest.raises(RuntimeError, match="current version: none; expected version: 1.*publication_cli migrate"):
         db.initialize(engine)
     assert inspect(engine).get_table_names() == []
 

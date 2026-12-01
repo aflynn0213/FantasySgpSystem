@@ -49,8 +49,8 @@ Runs are per file, not an atomic batch of an entire refresh job.
 Backfill a downloaded historical GCS file (database only; no GCS rewrite):
 
 ```powershell
-python publication/publication_cli.py backfill projections/fangraphs_hitting_atc.xlsx projections/fangraphs_hitting_atc.xlsx --season 2026 --projection-system atc --period preseason
-python publication/publication_cli.py verify RUN_UUID projections/fangraphs_hitting_atc.xlsx
+python -m publication.publication_cli backfill projections/fangraphs_hitting_atc.xlsx projections/fangraphs_hitting_atc.xlsx --season 2026 --projection-system atc --period preseason
+python -m publication.publication_cli verify RUN_UUID projections/fangraphs_hitting_atc.xlsx
 ```
 
 Backfill verifies all normalized row content and counts before reporting success.
@@ -95,7 +95,7 @@ docker run --rm -p 8080:8080 -e DATABASE_URL sgp-viewer
 
 `UI/build_image.sh` creates a temporary build folder containing only the UI
 Dockerfile, UI runtime files and requirements, and a copy of the shared
-`db_store.py`. Docker builds from that folder, which is removed when the helper
+`publication/`. Docker builds from that folder, which is removed when the helper
 exits. The source database module stays in its original location. The UI Cloud
 Build configuration and deployment script both use this helper, with either
 BuildKit or the legacy builder. The job continues using the root `.dockerignore`,
@@ -118,8 +118,8 @@ identity can read, consistent with the service's existing access configuration.
 Use the same release and database environment variables locally and in deployment:
 
 ```powershell
-python publication/publication_cli.py migrate
-python publication/publication_cli.py schema-status
+python -m publication.publication_cli migrate
+python -m publication.publication_cli schema-status
 ```
 
 `schema-status` reads migration history directly and reports the current and
@@ -136,9 +136,9 @@ Cloud Build pipeline does not provision or migrate Cloud SQL automatically.
 Normal publication and backfill startup only check the recorded schema version;
 they fail with the migration command when it is missing or out of date.
 
-`publication_migrations/v001_initial.py` freezes the initial schema. Add a new
+`publication/publication_migrations/v001_initial.py` freezes the initial schema. Add a new
 numbered module and append its `(version, name, upgrade)` entry to `MIGRATIONS`
-in `publication_migrations/runner.py` for each subsequent change. Never edit an
+in `publication/publication_migrations/runner.py` for each subsequent change. Never edit an
 applied migration. Keep application table definitions in sync with new migrations.
 Version/name history is recorded in `publication_schema_versions`; unknown,
 missing intermediate, or future versions are rejected. Repeated migration runs

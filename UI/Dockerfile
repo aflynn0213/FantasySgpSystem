@@ -5,7 +5,7 @@ WORKDIR /app
 COPY UI/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY db_store.py .
+COPY publication ./publication
 COPY UI/__init__.py UI/app.py UI/database.py ./UI/
 ENV PORT=8080
 CMD ["sh","-c","streamlit run UI/app.py --server.port=${PORT:-8080} --server.address=0.0.0.0"]
