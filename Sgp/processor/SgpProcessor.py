@@ -5,9 +5,32 @@ import os
 from openpyxl import load_workbook
 from openpyxl.styles import Font
 
-from utils.common_utils import build_config_hitter_counts, get_pitcher_counts, get_position_priority, get_repo_root, is_gcs_enabled, upload_to_bucket, publish_dataset, validate_export_columns
+from utils.common_utils import (
+    build_config_hitter_counts,
+    get_pitcher_counts,
+    get_position_priority,
+    get_repo_root,
+    is_gcs_enabled,
+    upload_to_bucket,
+    publish_dataset,
+    validate_export_columns,
+    parse_hitter_config_categories,
+    parse_pitcher_config_categories,
+)
 
 class SgpProcessor:
+    @staticmethod
+    def _get_hitter_sgp_columns():
+        counting_stats, rate_stats = parse_hitter_config_categories()
+        categories = counting_stats + [category for category, _ in rate_stats]
+        return [f"SGP_{category}" for category in categories]
+
+    @staticmethod
+    def _get_pitcher_sgp_columns():
+        counting_stats, rate_stats = parse_pitcher_config_categories()
+        categories = counting_stats + [category for category, _ in rate_stats]
+        return [f"SGP_{category}" for category in categories]
+
     def __init__(self, sgp_hitters, sgp_pitchers, ip_adj=None):
 
         print("Initializing SGP Processor...")
@@ -50,12 +73,11 @@ class SgpProcessor:
     def prepare_data(self, df, player_type, sb_included=False, auc_calc = None):
         df = df.reset_index()
         if (player_type=='Hitter'):
-            cols_included = list(range(2,8))
-            if (not sb_included):
-                cols_included.remove(5)
-            
-            df['Total_SGP'] = df.iloc[:, cols_included].sum(axis=1)
-            df['Total_SGP_wSB'] = df.iloc[:, 2:8].sum(axis=1)
+            sgp_columns = self._get_hitter_sgp_columns()
+            total_columns = [column for column in sgp_columns if sb_included or column != "SGP_SB"]
+
+            df['Total_SGP'] = df[total_columns].sum(axis=1)
+            df['Total_SGP_wSB'] = df[sgp_columns].sum(axis=1)
             
             df = df.sort_values(by="Total_SGP", ascending=False).reset_index()
             
@@ -76,7 +98,7 @@ class SgpProcessor:
                 df = self.compute_replacement_level(df)
             
         else:
-            df['Total_SGP'] = df.iloc[:, 2:8].sum(axis=1)
+            df['Total_SGP'] = df[self._get_pitcher_sgp_columns()].sum(axis=1)
             df['Starter'] = np.where(df['GS'] > 5, 1, 0)
             df['POS'] = np.where(df['GS'] > 5, 'SP', 'RP')
             
@@ -257,8 +279,8 @@ class SgpProcessor:
         base_name = f"SGP_Results_{self.suffix}{sb_string}.xlsx"
         file_name = os.path.join(SAVE_FOLDER, base_name)
 
-        hit_cols = ['Name', 'PlayerId', 'PA', 'SGP_R', 'SGP_HR', 'SGP_RBI', 'SGP_SB', 'SGP_OBP', 'SGP_SLG', 'Total_SGP_wSB', 'Total_SGP', 'RL', 'VAR']
-        pit_cols = ['Name', 'PlayerId', 'POS', 'GS', 'IP', 'SGP_SO', 'SGP_QS', 'SGP_SV_HLD', 'SGP_ERA', 'SGP_WHIP', 'SGP_K/BB', 'Total_SGP', 'RL', 'VAR']
+        hit_cols = ['Name', 'PlayerId', 'PA', *self._get_hitter_sgp_columns(), 'Total_SGP_wSB', 'Total_SGP', 'RL', 'VAR']
+        pit_cols = ['Name', 'PlayerId', 'POS', 'GS', 'IP', *self._get_pitcher_sgp_columns(), 'Total_SGP', 'RL', 'VAR']
 
         # Insert optional columns right after PlayerId when present
         if 'ADP' in self.hitters_df.columns:
