@@ -10,7 +10,12 @@ from utils.common_utils import (
 def merge_auction_eligibility(players, auction_calculator):
     """Use auction-calculator players as the full-season hitter universe."""
     auction = auction_calculator.rename(columns={"POS": "ELIG"})
-    return players.merge(auction[["PlayerId", "ELIG"]], on="PlayerId", how="inner")
+    merged = players.merge(auction[["PlayerId", "ELIG"]], on="PlayerId", how="inner")
+    if merged.empty:
+        raise ValueError(
+            "No PlayerId values matched between projection and auction-calculator data."
+        )
+    return merged
 
 
 def calculate_pitcher_replacement_level(df, score_column):

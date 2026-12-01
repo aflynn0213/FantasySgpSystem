@@ -54,6 +54,14 @@ def test_auction_eligibility_join_excludes_projection_only_players():
     ]
 
 
+def test_auction_eligibility_join_fails_when_no_player_ids_match():
+    players = pd.DataFrame({"PlayerId": ["projection-only"]})
+    auction = pd.DataFrame({"PlayerId": ["auction-only"], "POS": ["1B/OF"]})
+
+    with pytest.raises(ValueError, match="No PlayerId values matched"):
+        merge_auction_eligibility(players, auction)
+
+
 def test_points_processor_uses_shared_auction_eligibility_policy():
     class SnapshotExporter:
         def export_player_snapshot(self, dataframe, *_args):
