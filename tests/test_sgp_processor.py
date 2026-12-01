@@ -2,7 +2,9 @@ import pandas as pd
 
 from Sgp.processor.SgpProcessor import SgpProcessor
 import utils.common_utils as common_utils
-import Sgp.processor.SgpProcessor as processor_module
+import utils.processor_exporter as exporter_module
+import utils.roster_allocation as roster_module
+from utils.processor_exporter import ProcessorExporter
 
 
 def test_hitter_sgp_totals_and_export_use_configured_categories(tmp_path, monkeypatch):
@@ -19,12 +21,13 @@ def test_hitter_sgp_totals_and_export_use_configured_categories(tmp_path, monkey
         }
     }
     monkeypatch.setattr(common_utils, "load_config", lambda: config)
-    monkeypatch.setattr(processor_module, "get_repo_root", lambda: str(tmp_path))
-    monkeypatch.setattr(processor_module, "publish_dataset", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(processor_module, "get_pitcher_counts", lambda: (0, 0, 0))
+    monkeypatch.setattr(exporter_module, "get_repo_root", lambda: str(tmp_path))
+    monkeypatch.setattr(exporter_module, "publish_dataset", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(roster_module, "get_pitcher_counts", lambda: (0, 0, 0))
 
     processor = SgpProcessor.__new__(SgpProcessor)
     processor.weeks = 13
+    processor.exporter = ProcessorExporter()
     hitter_input = pd.DataFrame(
         {
             "ADP": [250.0],
