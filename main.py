@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 import subprocess
 import yaml
+from dotenv import load_dotenv
+
+load_dotenv()
 
 if os.environ.get("RUNNING_IN_DOCKER"):
     os.chdir("/FantasySgpSystem")
