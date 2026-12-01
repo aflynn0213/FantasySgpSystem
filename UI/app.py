@@ -8,7 +8,7 @@ from google.cloud import storage
 
 # Resolve the shared module in local and container launches.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import db_store as db
+import publication.db_store as db
 from UI.database import get_read_engine
 
 BUCKET = "fantasysgpsystem-outputs"

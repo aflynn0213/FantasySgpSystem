@@ -79,7 +79,7 @@ def get_engine():
 
 def initialize(engine):
     """Require an explicitly migrated schema; never alter it at runtime."""
-    from publication_migrations.runner import check_schema
+    from publication.publication_migrations.runner import check_schema
     check_schema(engine)
 
 

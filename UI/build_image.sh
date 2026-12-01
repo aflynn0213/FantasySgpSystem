@@ -6,9 +6,9 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 build_context="$(mktemp -d)"
 trap 'rm -rf -- "$build_context"' EXIT
 
-mkdir "$build_context/UI"
+mkdir "$build_context/UI" "$build_context/publication"
 cp "$repo_root/UI/Dockerfile" "$build_context/Dockerfile"
-cp "$repo_root/db_store.py" "$build_context/db_store.py"
+cp -R "$repo_root/publication/." "$build_context/publication/"
 for file in requirements.txt __init__.py app.py database.py; do
     cp "$repo_root/UI/$file" "$build_context/UI/$file"
 done

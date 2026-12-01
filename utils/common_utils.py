@@ -154,7 +154,7 @@ def publish_dataset(local_file_path, source_path, bucket_name="fantasysgpsystem-
     result = {"gcs": "skipped", "database": "skipped", "run_id": None}
     errors = {}
     if cfg.get("write_database", False):
-        from db_store import get_engine, initialize, ingest_file, MIRRORED_PREFIXES
+        from publication.db_store import get_engine, initialize, ingest_file, MIRRORED_PREFIXES
         if not source_path.startswith(MIRRORED_PREFIXES):
             raise ValueError(f"Unsupported dataset path: {source_path}")
     if cfg.get("use_gcs", False):

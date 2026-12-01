@@ -1,6 +1,6 @@
 """Backfill local archival files and verify immutable publication runs."""
 import argparse
-from db_store import get_engine, initialize, ingest_file, verify_file
+from publication.db_store import get_engine, initialize, ingest_file, verify_file
 
 
 def main():
@@ -21,12 +21,12 @@ def main():
     engine = get_engine()
     try:
         if args.command == "migrate":
-            from publication_migrations.runner import migrate
+            from publication.publication_migrations.runner import migrate
             migrate(engine)
             print("Publication schema is current")
             return
         if args.command == "schema-status":
-            from publication_migrations.runner import check_schema
+            from publication.publication_migrations.runner import check_schema
             try:
                 status = check_schema(engine)
             except RuntimeError as exc:

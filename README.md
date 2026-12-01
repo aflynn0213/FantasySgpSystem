@@ -1245,7 +1245,7 @@ gcloud run services update sgp-viewer \
 
 ### Entrypoint Scripts
 
-#### inseason_entrypoint.sh
+#### entrypoints/inseason_entrypoint.sh
 
 ```bash
 #!/bin/bash
@@ -1739,7 +1739,7 @@ Parameters should be reviewed and potentially updated:
 flowchart LR
     Scheduler[Cloud Scheduler] -->|Daily 8 AM ET| Trigger[Pub/Sub Topic]
     Trigger -->|Message| CloudRun[Cloud Run Job]
-    CloudRun -->|Execute| Entrypoint[inseason_entrypoint.sh]
+    CloudRun -->|Execute| Entrypoint[entrypoints/inseason_entrypoint.sh]
     
     Entrypoint --> Update[Update Stats]
     Entrypoint --> CalcTD[Calculate TD SGP]
@@ -2201,8 +2201,9 @@ FantasySgpSystem/
 ├── main.py                         # Main SGP calculation entry point
 ├── requirements.txt                # Python dependencies
 ├── Dockerfile.job                  # Job container definition
-├── inseason_entrypoint.sh          # In-season execution script
-├── preseason_entrypoint.sh         # Pre-season execution script
+├── entrypoints/
+│   ├── inseason_entrypoint.sh      # In-season execution script
+│   └── preseason_entrypoint.sh     # Pre-season execution script
 │
 ├── Sgp/                            # Core SGP calculation engine
 │   ├── __init__.py
