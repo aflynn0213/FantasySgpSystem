@@ -688,6 +688,15 @@ self.sufficient_pos_counts = {
 
 Players are then assigned by determining their **primary position** first, then checking for alternative assignments:
 
+For roster allocation, every eligible individual position is checked before flex
+slots. This prevents a player from consuming a flex slot when an open
+dedicated slot is available. Eligible flex slots are then checked in configured
+position priority order, followed by UTIL if no eligible slot is available.
+DH-only players use UTIL, while multi-position players such as 1B/DH can use
+their other eligible positions. Assignment changes will affect the worst
+rostered and best non-rostered players at each position, and therefore may
+change hitter replacement levels.
+
 ```mermaid
 flowchart TD
     Start[For each player<br/>in SGP-sorted order] --> GetElig[Position eligibility loaded<br/>from auction calculator]

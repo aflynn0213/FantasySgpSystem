@@ -101,14 +101,16 @@ class RosterAllocator:
                     assigned = True
                     break
 
-                composite = individual_to_composite.get(position)
-                if composite and composite_counts[composite] < self.comp_slot_limits[composite]:
-                    composite_counts[composite] += 1
-                    assigned_row = row.copy()
-                    assigned_row["ASSIGNED_POS"] = f"{position}({composite} flex)"
-                    rostered.append(assigned_row)
-                    assigned = True
-                    break
+            if not assigned:
+                for position in eligible:
+                    composite = individual_to_composite.get(position)
+                    if composite and composite_counts[composite] < self.comp_slot_limits[composite]:
+                        composite_counts[composite] += 1
+                        assigned_row = row.copy()
+                        assigned_row["ASSIGNED_POS"] = f"{position}({composite} flex)"
+                        rostered.append(assigned_row)
+                        assigned = True
+                        break
 
             if not assigned and util_count < util_limit:
                 util_count += 1

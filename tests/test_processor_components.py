@@ -43,6 +43,100 @@ def test_shared_replacement_levels_use_configured_score_column(score_column, cap
     assert "DH RL penalized to: 9.0" in output
 
 
+def test_roster_allocator_prefers_open_individual_slot_over_flex():
+    allocator = RosterAllocator(
+        sufficient_pos_counts={"UTIL": 1},
+        position_mapping={"1B": "CI", "2B": "MI"},
+        ind_slot_limits={"1B": 1, "2B": 1},
+        comp_slot_limits={"CI": 1, "MI": 1},
+        position_priority=["1B", "2B"],
+    )
+    players = pd.DataFrame(
+        {
+            "Name": ["Two B", "Utility candidate"],
+            "PlayerId": ["two-b", "multi"],
+            "ELIG": ["2B", "1B/2B"],
+            "Total_SGP": [10.0, 9.0],
+        }
+    )
+
+    rostered = allocator.allocate(players, "Total_SGP")
+
+    assignments = dict(zip(rostered["PlayerId"], rostered["ASSIGNED_POS"]))
+    assert assignments == {"two-b": "2B", "multi": "1B"}
+
+
+def test_roster_allocator_uses_first_available_flex_by_priority():
+    allocator = RosterAllocator(
+        sufficient_pos_counts={"UTIL": 0},
+        position_mapping={"1B": "CI", "2B": "MI"},
+        ind_slot_limits={"1B": 1, "2B": 1},
+        comp_slot_limits={"CI": 1, "MI": 1},
+        position_priority=["2B", "1B"],
+    )
+    players = pd.DataFrame(
+        {
+            "Name": ["First B", "Second B", "Multi"],
+            "PlayerId": ["first-b", "second-b", "multi"],
+            "ELIG": ["1B", "2B", "1B/2B"],
+            "Total_SGP": [12.0, 11.0, 10.0],
+        }
+    )
+
+    rostered = allocator.allocate(players, "Total_SGP")
+
+    multi_row = rostered.loc[rostered["PlayerId"] == "multi"].iloc[0]
+    assert multi_row["ASSIGNED_POS"] == "2B(MI flex)"
+
+
+def test_roster_allocator_falls_back_to_util_after_flex_slots_exhaust():
+    allocator = RosterAllocator(
+        sufficient_pos_counts={"UTIL": 1},
+        position_mapping={"1B": "CI", "2B": "MI"},
+        ind_slot_limits={"1B": 1, "2B": 1},
+        comp_slot_limits={"CI": 0, "MI": 0},
+        position_priority=["1B", "2B"],
+    )
+    players = pd.DataFrame(
+        {
+            "Name": ["First", "Second", "Utility"],
+            "PlayerId": ["first", "second", "utility"],
+            "ELIG": ["1B", "2B", "1B/2B"],
+            "Total_SGP": [12.0, 11.0, 10.0],
+        }
+    )
+
+    rostered = allocator.allocate(players, "Total_SGP")
+
+    utility_row = rostered.loc[rostered["PlayerId"] == "utility"].iloc[0]
+    assert utility_row["ASSIGNED_POS"] == "UTIL"
+
+
+def test_roster_allocator_skips_dh_only_and_uses_other_eligibility():
+    allocator = RosterAllocator(
+        sufficient_pos_counts={"UTIL": 1},
+        position_mapping={"1B": "CI", "DH": "UTIL"},
+        ind_slot_limits={"1B": 1, "DH": 0},
+        comp_slot_limits={"CI": 0},
+        position_priority=["1B", "DH"],
+    )
+    players = pd.DataFrame(
+        {
+            "Name": ["DH only", "1B/DH", "1B filler"],
+            "PlayerId": ["dh", "multi", "filler"],
+            "ELIG": ["DH", "1B/DH", "1B"],
+            "Total_SGP": [12.0, 11.0, 10.0],
+        }
+    )
+
+    rostered = allocator.allocate(players, "Total_SGP")
+
+    assignments = dict(zip(rostered["PlayerId"], rostered["ASSIGNED_POS"]))
+    assert assignments["dh"] == "UTIL"
+    assert assignments["multi"] == "1B"
+    assert "filler" not in assignments
+
+
 def test_auction_eligibility_join_excludes_projection_only_players():
     players = pd.DataFrame({"PlayerId": ["listed", "projection-only"]})
     auction = pd.DataFrame({"PlayerId": ["listed"], "POS": ["1B/OF"]})
