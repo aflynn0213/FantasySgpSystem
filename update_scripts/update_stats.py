@@ -17,8 +17,6 @@ from selenium.webdriver.common.keys import Keys
 from selenium.common.exceptions import TimeoutException
 from selenium.common.exceptions import StaleElementReferenceException
 
-from webdriver_manager.chrome import ChromeDriverManager
-from dotenv import load_dotenv
 import shutil
 import pickle
 from pathlib import Path
@@ -38,15 +36,6 @@ from utils.common_utils import (download_fangraphs_csv,
 SELENIUM_GRID_URL = "http://selenium:4444/wd/hub"
 
 BUCKET_NAME = "fantasysgpsystem-outputs"
-
-# Load environment variables from a .env file
-load_dotenv()
-
-FANGRAPHS_USERNAME = os.getenv("FANGRAPHS_USERNAME")
-FANGRAPHS_PASSWORD = os.getenv("FANGRAPHS_PASSWORD")
-
-if not FANGRAPHS_USERNAME or not FANGRAPHS_PASSWORD:
-    raise ValueError("FanGraphs credentials are missing! Set them in .env or environment variables.")
 
 HOME_DIR = os.path.expanduser("~")
 
@@ -106,6 +95,16 @@ def login_to_fangraphs(driver, max_attempts: int = 6, backoff: int = 3):
 
     Returns True when login succeeds. Raises RuntimeError after max_attempts.
     """
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    username_value = os.getenv("FANGRAPHS_USERNAME")
+    password_value = os.getenv("FANGRAPHS_PASSWORD")
+    if not username_value or not password_value:
+        raise RuntimeError(
+            "FanGraphs credentials are missing. Configure FANGRAPHS_USERNAME "
+            "and FANGRAPHS_PASSWORD before refreshing projections."
+        )
     driver.get(LOGIN_URL)
     time.sleep(2)
 
@@ -114,11 +113,11 @@ def login_to_fangraphs(driver, max_attempts: int = 6, backoff: int = 3):
     # Wait for username and password fields, then submit
     username = wait.until(EC.presence_of_element_located((By.ID, "user_login")))
     username.clear()
-    username.send_keys(FANGRAPHS_USERNAME)
+    username.send_keys(username_value)
 
     password = wait.until(EC.presence_of_element_located((By.ID, "user_pass")))
     password.clear()
-    password.send_keys(FANGRAPHS_PASSWORD)
+    password.send_keys(password_value)
     password.send_keys(Keys.RETURN)
 
     # Wait for a clear post-login signal: either logout link or URL change
@@ -185,6 +184,8 @@ def main():
         options.add_argument("--disable-notifications")
         options.add_argument("--disable-component-update")
         options.add_argument("--disable-quic")
+
+        from webdriver_manager.chrome import ChromeDriverManager
 
         driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
 
