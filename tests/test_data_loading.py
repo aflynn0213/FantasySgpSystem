@@ -51,6 +51,25 @@ def test_projection_loader_reads_preseason_workbooks_and_normalizes_ids(tmp_path
     assert data["auc_calc"]["PA"].tolist() == [600]
 
 
+def test_projection_loader_accepts_end_of_year_projection(tmp_path: Path):
+    stats = tmp_path / "stats"
+    auction = tmp_path / "auction_calculator_exports"
+    stats.mkdir()
+    auction.mkdir()
+    pd.DataFrame({"Name": ["A"], "PlayerId": [123], "R": [10]}).to_excel(
+        stats / "fangraphs_hitting_stats.xlsx", index=False
+    )
+    pd.DataFrame({"PlayerId": [123], "PA": [600]}).to_excel(
+        auction / "auc_calc_hitting_eoy.xlsx", index=False
+    )
+
+    data = ExcelProjectionLoader(base_dir=tmp_path).load("eoy", "hitting")
+
+    assert data["projection"] == "eoy"
+    assert data["period"] == "eoy"
+    assert data["stats"]["PlayerId"].tolist() == ["123"]
+
+
 def test_projection_loader_rejects_invalid_period(tmp_path: Path):
     with pytest.raises(KeyError, match="Unrecognized period 'mid'"):
         ExcelProjectionLoader(base_dir=tmp_path).load("atc_mid", "hitting")

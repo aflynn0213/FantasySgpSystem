@@ -10,6 +10,11 @@ from google.cloud import storage
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import publication.db_store as db
 from UI.database import get_read_engine
+from UI.job_launcher import (
+    ProcessingOptions,
+    launch_processing_job,
+    wait_for_processing_job,
+)
 
 BUCKET = "fantasysgpsystem-outputs"
 
@@ -132,9 +137,78 @@ def postgres_view():
                        mime="text/csv")
 
 
+def processing_view():
+    st.header("Run SGP / points processing")
+    st.caption(
+        "Each submission starts an isolated Cloud Run job. Changing form values "
+        "does not start a run."
+    )
+    with st.form("processing_options"):
+        mode = st.selectbox("Scoring mode", ["categories", "points"])
+        hitter_projection = st.text_input("Hitter projection", value="atc_pre")
+        pitcher_projection = st.text_input("Pitcher projection", value="atc_pre")
+        ip_adjustment = st.text_input(
+            "Optional pitcher IP adjustment", help="For example: steamer_pre"
+        )
+        include_stolen_bases = st.checkbox("Include stolen bases in totals")
+        weeks_completed = st.number_input(
+            "Weeks completed",
+            min_value=0,
+            max_value=26,
+            value=26,
+            step=1,
+        )
+        submitted = st.form_submit_button("Run processing")
+
+    if not submitted:
+        return
+
+    options = ProcessingOptions(
+        mode=mode,
+        hitter_projection=hitter_projection,
+        pitcher_projection=pitcher_projection,
+        ip_adjustment=ip_adjustment,
+        include_stolen_bases=include_stolen_bases,
+        weeks_completed=int(weeks_completed),
+    )
+    try:
+        options.validate()
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+
+    try:
+        with st.status("Launching processing job...", expanded=True) as status:
+            operation = launch_processing_job(options)
+            status.update(label="Processing job is running...", state="running")
+            execution = wait_for_processing_job(operation)
+            status.update(label="Processing completed successfully.", state="complete")
+        if getattr(execution, "log_uri", ""):
+            st.link_button("View processing logs", execution.log_uri)
+        else:
+            st.success("Processing completed successfully.")
+    except Exception as exc:
+        st.error(
+            "Could not complete the processing job. Check that the job is deployed, "
+            "the Streamlit service account has Cloud Run Jobs Invoker access, and "
+            f"the execution logs for details. Error: {exc}"
+        )
+
+
 st.title("Fantasy SGP - Data Viewer")
-source = st.radio("Data source", ["PostgreSQL publications", "GCS archive"], horizontal=True)
-if source == "PostgreSQL publications":
-    postgres_view()
+section = st.radio(
+    "Workflow",
+    ["Run processing", "Published data"],
+    horizontal=True,
+    index=1,
+)
+if section == "Run processing":
+    processing_view()
 else:
-    archive_view()
+    source = st.radio(
+        "Data source", ["PostgreSQL publications", "GCS archive"], horizontal=True
+    )
+    if source == "PostgreSQL publications":
+        postgres_view()
+    else:
+        archive_view()

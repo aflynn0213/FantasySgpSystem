@@ -17,7 +17,10 @@ class ExcelProjectionLoader(IProjectionLoader):
         return self.base_dir.joinpath(*parts)
 
     def load(self, proj: str, player_type: str, ip_adj: str = None) -> Dict[str, Any]:
-        proj_base , period = proj.split('_')
+        if proj.lower() == "eoy":
+            proj_base, period = "eoy", "eoy"
+        else:
+            proj_base, period = proj.split('_')
         period = period.lower()
 
         data = {}

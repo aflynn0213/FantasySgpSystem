@@ -2355,6 +2355,14 @@ gcloud run deploy sgp-viewer \
 gcloud run jobs executions logs EXECUTION_ID --region us-central1
 ```
 
+The Streamlit viewer also provides a **Run processing** workflow. It submits
+validated projection and scoring options to the separate `sgp-processing-job`
+Cloud Run Job; form edits alone do not start an execution. The job is provisioned
+from the same image as the in-season job, with `python main.py` as its command.
+The deployment configuration grants the Streamlit service account
+`roles/run.invoker` on this job and configures its project, region, and job name.
+Processing and viewer deployments must use the same project and region.
+
 ### Category Definitions
 
 | Category | Type     | Description                                          | Opportunity Stat |

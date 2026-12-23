@@ -9,7 +9,7 @@ trap 'rm -rf -- "$build_context"' EXIT
 mkdir "$build_context/UI" "$build_context/publication"
 cp "$repo_root/UI/Dockerfile" "$build_context/Dockerfile"
 cp -R "$repo_root/publication/." "$build_context/publication/"
-for file in requirements.txt __init__.py app.py database.py; do
+for file in requirements.txt __init__.py app.py database.py job_launcher.py; do
     cp "$repo_root/UI/$file" "$build_context/UI/$file"
 done
 

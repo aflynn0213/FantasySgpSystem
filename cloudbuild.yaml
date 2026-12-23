@@ -1,6 +1,7 @@
 substitutions:
   _REGION: us-central1
   _JOB_NAME: inseason-job
+  _PROCESSING_JOB_NAME: sgp-processing-job
   _IMAGE_NAME: inseason-sgp
   _REPO: gcr.io
   _CACHE_IMAGE: ${_IMAGE_NAME}-cache
@@ -74,6 +75,32 @@ steps:
             --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
         fi
         echo "[✓] Job updated: ${_JOB_NAME}"
+
+        echo "Configuring interactive processing job ${_PROCESSING_JOB_NAME}"
+        if gcloud run jobs describe "${_PROCESSING_JOB_NAME}" --region "${_REGION}" >/dev/null 2>&1; then
+          gcloud run jobs update "${_PROCESSING_JOB_NAME}" \
+            --image "$$IMG" \
+            --region "${_REGION}" \
+            --command "python" \
+            --args "main.py" \
+            --memory "1Gi" \
+            --service-account "sgp-gcs-access@$PROJECT_ID.iam.gserviceaccount.com" \
+            --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
+        else
+          gcloud run jobs create "${_PROCESSING_JOB_NAME}" \
+            --image "$$IMG" \
+            --region "${_REGION}" \
+            --command "python" \
+            --args "main.py" \
+            --memory "1Gi" \
+            --service-account "sgp-gcs-access@$PROJECT_ID.iam.gserviceaccount.com" \
+            --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
+        fi
+        gcloud run jobs add-iam-policy-binding "${_PROCESSING_JOB_NAME}" \
+          --region "${_REGION}" \
+          --member "serviceAccount:sgp-gcs-access@$PROJECT_ID.iam.gserviceaccount.com" \
+          --role "roles/run.invoker"
+        echo "[✓] Interactive processing job ready: ${_PROCESSING_JOB_NAME}"
 
   # ── Step 3: Execute the job (runs it immediately after deploy) ───────────
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk
