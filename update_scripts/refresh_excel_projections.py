@@ -1,10 +1,12 @@
 import os
 import sys
+from pathlib import Path
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import time
-from urllib.parse import parse_qs, quote, urlsplit
+from datetime import date
+from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
 import pandas as pd
 import requests
 import yaml
@@ -13,8 +15,6 @@ from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
-from webdriver_manager.chrome import ChromeDriverManager
-from dotenv import load_dotenv
 
 from utils.docker_running import is_running_in_docker
 from utils.common_utils import get_repo_root, publish_dataset
@@ -27,15 +27,6 @@ with open(_CONFIG_PATH) as _f:
     CONFIG = yaml.safe_load(_f)
 
 SELENIUM_GRID_URL = "http://selenium:4444/wd/hub"
-
-# Load environment variables from a .env file
-load_dotenv()
-
-FANGRAPHS_USERNAME = os.getenv("FANGRAPHS_USERNAME")
-FANGRAPHS_PASSWORD = os.getenv("FANGRAPHS_PASSWORD")
-
-if not FANGRAPHS_USERNAME or not FANGRAPHS_PASSWORD:
-    raise ValueError("FanGraphs credentials are missing! Set them in .env or environment variables.")
 
 HOME_DIR = os.path.expanduser("~")
 
@@ -233,8 +224,17 @@ os.makedirs(SAVE_FOLDER, exist_ok=True)
 os.makedirs(SAVE_FOLDER_AUC,exist_ok=True)
 
 def login_to_fangraphs(driver):
-        
     """Logs into FanGraphs."""
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    username = os.getenv("FANGRAPHS_USERNAME")
+    password = os.getenv("FANGRAPHS_PASSWORD")
+    if not username or not password:
+        raise RuntimeError(
+            "FanGraphs credentials are missing. Configure FANGRAPHS_USERNAME "
+            "and FANGRAPHS_PASSWORD before refreshing projections."
+        )
     print("Navigating to FanGraphs login page...")
     driver.get(LOGIN_URL)
     time.sleep(3)
@@ -242,12 +242,12 @@ def login_to_fangraphs(driver):
     # username
     print("Entering username...")
     username_field = driver.find_element(By.ID, "user_login")
-    username_field.send_keys(FANGRAPHS_USERNAME)
+    username_field.send_keys(username)
 
     # password
     print("Entering password...")
     password_field = driver.find_element(By.ID, "user_pass")
-    password_field.send_keys(FANGRAPHS_PASSWORD)
+    password_field.send_keys(password)
     password_field.send_keys(Keys.RETURN)  # Press Enter to log in
 
     time.sleep(5)  # Wait for login to process
@@ -291,6 +291,8 @@ def download_fangraphs_csv(driver, url, save_path):
 
     csv_path = os.path.join(DOWNLOAD_FOLDER, csv_file)
     print(f"Downloaded file: {csv_path}")
+
+    os.makedirs(os.path.dirname(save_path), exist_ok=True)
 
     # Convert CSV to Excel
     df = pd.read_csv(csv_path)
@@ -398,6 +400,7 @@ def download_fangraphs_json(driver, url, save_path):
         )
 
     df["PlayerId"] = df["PlayerId"].astype(str)
+    os.makedirs(os.path.dirname(save_path), exist_ok=True)
     df.to_excel(save_path, index=False)
     print(f"Projection JSON saved: {save_path} ({len(df)} rows)")
 
@@ -420,6 +423,210 @@ def wait_for_selenium(timeout=1500):
     print("[ERROR] Selenium did not start in time. Exiting...")
     exit(1)
 
+
+_FANGRAPHS_PROJECTION_TYPES = {
+    ("pre", "atc"): "atc",
+    ("pre", "oopsy"): "oopsy",
+    ("pre", "batx"): "thebatx",
+    ("td", "atc"): "atc",
+    ("td", "oopsy"): "oopsy",
+    ("td", "batx"): "thebatx",
+    ("ros", "atc"): "ratcdc",
+    ("ros", "oopsy"): "roopsydc",
+    ("ros", "batx"): "rthebatx",
+}
+
+
+def _stats_url(player_type, season):
+    from update_scripts.update_stats import PROJECTIONS_URLS as stats_urls
+
+    key = f"fangraphs_{player_type}_stats"
+    parts = urlsplit(stats_urls[key])
+    query = parse_qs(parts.query, keep_blank_values=True)
+    query["season1"] = [str(season)]
+    query["season"] = [str(season)]
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), parts.fragment)
+    )
+
+
+def build_refresh_tasks(run_config, repo_root, cfg, season=None):
+    """Create the exact dataset downloads required for a validated run."""
+    season = season or date.today().year
+    tasks = []
+    if run_config.period in {"pre", "td", "ros"}:
+        for player_type, system in (
+            ("hitting", run_config.hitter_system),
+            ("pitching", run_config.pitcher_system),
+        ):
+            projection_type = _FANGRAPHS_PROJECTION_TYPES[
+                (run_config.period, system)
+            ]
+            stats = "bat" if player_type == "hitting" else "pit"
+            projection_url = (
+                "https://www.fangraphs.com/projections?"
+                + urlencode({"type": projection_type, "stats": stats, "pos": "all"})
+            )
+            if run_config.period == "ros":
+                projection_name = f"fangraphs_{player_type}_{system}_ros.xlsx"
+                projection_path = Path(repo_root) / "ros" / projection_name
+                projection_blob = f"ros/{projection_name}"
+                auction_name = f"auc_calc_{player_type}_{system}_ros.xlsx"
+            else:
+                projection_name = f"fangraphs_{player_type}_{system}.xlsx"
+                projection_path = Path(repo_root) / "projections" / projection_name
+                projection_blob = f"projections/{projection_name}"
+                auction_name = f"auc_calc_{player_type}_{system}.xlsx"
+            tasks.append(
+                {
+                    "kind": "projection",
+                    "url": projection_url,
+                    "path": projection_path,
+                    "blob": projection_blob,
+                    "system": system,
+                }
+            )
+            auction_path = (
+                Path(repo_root) / "auction_calculator_exports" / auction_name
+            )
+            tasks.append(
+                {
+                    "kind": "csv",
+                    "url": build_auction_url(projection_type, "bat" if player_type == "hitting" else "pit", cfg),
+                    "path": auction_path,
+                    "blob": f"auction_calculator_exports/{auction_name}",
+                    "system": system,
+                }
+            )
+
+    if run_config.ip_adjustment:
+        adjustment_system = run_config.ip_adjustment.split("_", 1)[0]
+        try:
+            projection_type = _FANGRAPHS_PROJECTION_TYPES[
+                ("pre", adjustment_system)
+            ]
+        except KeyError as exc:
+            raise ValueError(
+                f"IP adjustment system '{adjustment_system}' cannot be refreshed."
+            ) from exc
+        adjustment_path = (
+            Path(repo_root)
+            / "projections"
+            / f"fangraphs_pitching_{run_config.ip_adjustment}.xlsx"
+        )
+        if not any(task["path"] == adjustment_path for task in tasks):
+            tasks.append(
+                {
+                    "kind": "projection",
+                    "url": (
+                        "https://www.fangraphs.com/projections?"
+                        + urlencode(
+                            {
+                                "type": projection_type,
+                                "stats": "pit",
+                                "pos": "all",
+                            }
+                        )
+                    ),
+                    "path": adjustment_path,
+                    "blob": (
+                        f"projections/fangraphs_pitching_{run_config.ip_adjustment}.xlsx"
+                    ),
+                    "system": adjustment_system,
+                }
+            )
+
+    if run_config.period in {"td", "eoy"}:
+        for player_type in ("hitting", "pitching"):
+            stats_name = f"fangraphs_{player_type}_stats.xlsx"
+            tasks.append(
+                {
+                    "kind": "csv",
+                    "url": _stats_url(player_type, season),
+                    "path": Path(repo_root) / "stats" / stats_name,
+                    "blob": f"stats/{stats_name}",
+                    "system": "eoy" if run_config.period == "eoy" else None,
+                }
+            )
+            if run_config.period == "eoy":
+                auction_name = f"auc_calc_{player_type}_eoy.xlsx"
+                tasks.append(
+                    {
+                        "kind": "csv",
+                        "url": build_auction_url(
+                            str(season), "bat" if player_type == "hitting" else "pit", cfg
+                        ),
+                        "path": Path(repo_root) / "auction_calculator_exports" / auction_name,
+                        "blob": f"auction_calculator_exports/{auction_name}",
+                        "system": "eoy",
+                    }
+                )
+    return tasks
+
+
+def _create_driver():
+    options = Options()
+    options.add_experimental_option(
+        "prefs",
+        {
+            "download.default_directory": DOWNLOAD_FOLDER,
+            "download.prompt_for_download": False,
+            "download.directory_upgrade": True,
+            "safebrowsing.enabled": True,
+        },
+    )
+    if is_running_in_docker():
+        options.binary_location = "/usr/bin/google-chrome"
+        options.add_argument("--headless=new")
+        options.add_argument("--no-sandbox")
+        options.add_argument("--disable-dev-shm-usage")
+        options.add_argument("--disable-gpu")
+        driver = webdriver.Chrome(
+            service=Service("/usr/local/bin/chromedriver"), options=options
+        )
+    else:
+        from webdriver_manager.chrome import ChromeDriverManager
+
+        options.add_argument("--start-maximized")
+        driver = webdriver.Chrome(
+            service=Service(ChromeDriverManager().install()), options=options
+        )
+    return driver
+
+
+def refresh_for_run(run_config, repo_root, cfg):
+    """Refresh and publish the selected workbooks for one validated run."""
+    run_config.validate()
+    os.makedirs(DOWNLOAD_FOLDER, exist_ok=True)
+    tasks = build_refresh_tasks(run_config, repo_root, cfg)
+    if not tasks:
+        raise ValueError(f"No refresh inputs are configured for {run_config.period}.")
+
+    from utils.common_utils import use_config
+
+    driver = _create_driver()
+    try:
+        login_to_fangraphs(driver)
+        for task in tasks:
+            print(f"[REFRESH] Downloading {task['blob']}...")
+            if task["kind"] == "projection":
+                try:
+                    download_fangraphs_json(driver, task["url"], str(task["path"]))
+                except (RuntimeError, requests.RequestException) as exc:
+                    print(f"[WARN] Projection JSON unavailable: {exc}")
+                    download_fangraphs_csv(driver, task["url"], str(task["path"]))
+            else:
+                download_fangraphs_csv(driver, task["url"], str(task["path"]))
+            with use_config(cfg):
+                publish_dataset(
+                    str(task["path"]),
+                    task["blob"],
+                    projection_system=task["system"],
+                    period=run_config.period,
+                )
+    finally:
+        driver.quit()
+
 def main():
     # **Detect if running inside Docker**
     running_in_docker = is_running_in_docker()
@@ -439,6 +646,8 @@ def main():
         options.add_argument("--start-maximized")
 
         # Set up WebDriver
+        from webdriver_manager.chrome import ChromeDriverManager
+
         driver = webdriver.Chrome(service=Service(ChromeDriverManager().install()), options=options)
 
     # Log in to FanGraphs
