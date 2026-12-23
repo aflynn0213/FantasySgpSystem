@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 import main as app
+from utils import common_utils as common
 
 
 ROOT = Path(app.__file__).resolve().parent
@@ -94,7 +95,12 @@ def test_builders_use_injected_configuration(monkeypatch, tmp_path, mode, separa
     cfg = {
         "league_params": {"workbook_path": "custom/history.xlsx", "parameters_sheet": "Custom"},
         "export": {"separate_files": separate_files},
+        "defaults": {"num_teams": 3, "num_starters": 2, "num_relievers": 1},
+        "points": {"hitters": {"HR": 7}},
+        "use_gcs": False,
     }
+    previous_config = {"use_gcs": True}
+    monkeypatch.setattr(common, "_config_cache", previous_config)
     collaborators = {}
     for name in (
         "ExcelProjectionLoader", "ExcelLeagueHistLoader", "SgpParams", "TeamProcessor",
@@ -104,6 +110,19 @@ def test_builders_use_injected_configuration(monkeypatch, tmp_path, mode, separa
         collaborators[name] = Mock()
         monkeypatch.setattr(app, name, collaborators[name])
     monkeypatch.setattr(app, "load_config", Mock(side_effect=AssertionError("builder loaded config")))
+
+    def check_downstream_config(*args, **kwargs):
+        assert common.load_config() is cfg
+        assert common.get_pitcher_counts() == (3, 2, 1)
+        assert common.parse_hitter_points_config() == {"HR": 7.0}
+        assert common.is_gcs_enabled() is False
+        return Mock()
+
+    # Check configuration during construction, combined export, and optional exports.
+    collaborators["ExcelProjectionLoader"].side_effect = check_downstream_config
+    processor = collaborators["PointsProcessor" if mode == "points" else "SgpProcessor"]
+    getattr(processor.return_value, "export_points" if mode == "points" else "export_sgp").side_effect = check_downstream_config
+    collaborators["export_points" if mode == "points" else "export_sgp"].side_effect = check_downstream_config
 
     builder = app.build_and_run_points if mode == "points" else app.build_and_run
     builder("atc_pre", "oopsy_pre", True, "atc", 26, tmp_path, cfg)
@@ -115,3 +134,34 @@ def test_builders_use_injected_configuration(monkeypatch, tmp_path, mode, separa
         )
     exporter = collaborators["export_points" if mode == "points" else "export_sgp"]
     assert exporter.call_count == (3 if separate_files else 0)
+    assert common.load_config() is previous_config
+
+
+@pytest.mark.parametrize("builder", [app.build_and_run, app.build_and_run_points])
+def test_builder_restores_config_after_failure(monkeypatch, tmp_path, builder):
+    previous_config = {"use_gcs": True}
+    monkeypatch.setattr(common, "_config_cache", previous_config)
+
+    def fail(**kwargs):
+        assert common.load_config() == {}
+        raise RuntimeError("loader failed")
+
+    monkeypatch.setattr(app, "ExcelProjectionLoader", fail)
+    with pytest.raises(RuntimeError, match="loader failed"):
+        builder("atc_pre", "atc_pre", False, None, 26, tmp_path, {})
+    assert common.load_config() is previous_config
+
+
+def test_main_reads_application_config_despite_previous_cache(monkeypatch, tmp_path):
+    (tmp_path / "config.yml").write_text("defaults:\n  weeks_in_season: 19\n")
+    monkeypatch.setattr(app, "__file__", str(tmp_path / "main.py"))
+    previous_config = {"defaults": {"weeks_in_season": 99}}
+    monkeypatch.setattr(common, "_config_cache", previous_config)
+    build = Mock()
+    monkeypatch.setattr(app, "build_and_run", build)
+
+    app.main(["-b", "atc_pre", "-p", "atc_pre"])
+
+    assert build.call_args.args[4] == 19
+    assert build.call_args.args[-1] == {"defaults": {"weeks_in_season": 19}}
+    assert common.load_config() is previous_config

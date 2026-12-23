@@ -14,9 +14,15 @@ from Points.PointsHitters import PointsHitters
 from Points.PointsPitchers import PointsPitchers
 from Points.PointsProcessor import PointsProcessor
 from utils.inseason_export_sgp import export_sgp, export_points
-from utils.common_utils import load_config
+from utils.common_utils import load_config, use_config
 
 def build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
+    """Run categories with the same config for all downstream consumers."""
+    with use_config(cfg):
+        return _build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg)
+
+
+def _build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
     # Prepare loaders
     proj_loader = ExcelProjectionLoader(base_dir=repo_root, weeks=weeks)
     league_loader = ExcelLeagueHistLoader(workbook_path=os.path.join(repo_root, cfg["league_params"]["workbook_path"]),
@@ -72,6 +78,12 @@ def build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_ro
 
 
 def build_and_run_points(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
+    """Run points with the same config for all downstream consumers."""
+    with use_config(cfg):
+        return _build_and_run_points(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg)
+
+
+def _build_and_run_points(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
     """Points-league parallel of build_and_run.  No league-history Excel needed."""
     proj_loader = ExcelProjectionLoader(base_dir=repo_root, weeks=weeks)
 

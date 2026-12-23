@@ -1,4 +1,6 @@
 from pathlib import Path
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 import os
 import time
@@ -197,18 +199,37 @@ def get_repo_root() -> str:
     ).strip()
 
 _config_cache = None
+_active_config = ContextVar("active_config", default=None)
+
+
+@contextmanager
+def use_config(config):
+    """Use a run's configuration for legacy consumers, restoring it on exit."""
+    token = _active_config.set(config)
+    try:
+        yield
+    finally:
+        _active_config.reset(token)
 
 def load_config(path: str = None):
+    """Read explicit paths fresh; otherwise use the run config or default cache.
+
+    Explicit reads never replace the default cache or an active run's config.
+    """
     global _config_cache
-    if _config_cache is not None:
-        return _config_cache
     if path is None:
+        active_config = _active_config.get()
+        if active_config is not None:
+            return active_config
+        if _config_cache is not None:
+            return _config_cache
         path = os.path.join(get_repo_root(), "config.yml")
+        _config_cache = load_config(path)
+        return _config_cache
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Config file not found: {path}")
-    _config_cache = yaml.safe_load(p.read_text())
-    return _config_cache
+    return yaml.safe_load(p.read_text())
 
 def parse_hitter_config_categories():
     cfg = load_config()
