@@ -1,14 +1,6 @@
 import argparse
-from calendar import week
 import os
 from pathlib import Path
-import subprocess
-import yaml
-
-if os.environ.get("RUNNING_IN_DOCKER"):
-    os.chdir("/FantasySgpSystem")
-else:
-    os.chdir(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
 
 from Sgp.loaders.ExcelProjectionLoader import ExcelProjectionLoader
 from Sgp.loaders.ExcelLeagueHistLoader import ExcelLeagueHistLoader
@@ -22,11 +14,15 @@ from Points.PointsHitters import PointsHitters
 from Points.PointsPitchers import PointsPitchers
 from Points.PointsProcessor import PointsProcessor
 from utils.inseason_export_sgp import export_sgp, export_points
-from utils.common_utils import get_repo_root, load_config
+from utils.common_utils import load_config, use_config
 
-cfg = load_config(os.path.join(get_repo_root(), "config.yml"))
+def build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
+    """Run categories with the same config for all downstream consumers."""
+    with use_config(cfg):
+        return _build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg)
 
-def build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root):
+
+def _build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
     # Prepare loaders
     proj_loader = ExcelProjectionLoader(base_dir=repo_root, weeks=weeks)
     league_loader = ExcelLeagueHistLoader(workbook_path=os.path.join(repo_root, cfg["league_params"]["workbook_path"]),
@@ -81,7 +77,13 @@ def build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_ro
         print(f"[FINISHED] Exported SGP Combined Results to {file_name_combined}")
 
 
-def build_and_run_points(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root):
+def build_and_run_points(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
+    """Run points with the same config for all downstream consumers."""
+    with use_config(cfg):
+        return _build_and_run_points(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg)
+
+
+def _build_and_run_points(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
     """Points-league parallel of build_and_run.  No league-history Excel needed."""
     proj_loader = ExcelProjectionLoader(base_dir=repo_root, weeks=weeks)
 
@@ -105,7 +107,8 @@ def build_and_run_points(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, 
         print(f"[FINISHED] Exported Points Combined Results to {file_name_combined}")
 
 
-if __name__ == "__main__":
+def main(argv=None):
+    """Run the CLI with application-relative paths and explicit builder config."""
     parser = argparse.ArgumentParser(description="SGP / Points Processing Engine for Fantasy Baseball Projections")
     parser.add_argument("-b", "--hitter_proj", type=str, required=True, help="e.g., atc_pre")
     parser.add_argument("-p", "--pitcher_proj", type=str, required=True, help="e.g., atc_pre")
@@ -120,10 +123,11 @@ if __name__ == "__main__":
         help="Scoring mode: 'categories' (default, SGP) or 'points' (weighted-sum points league)",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     print(f"Running with hitter_proj={args.hitter_proj}, pitcher_proj={args.pitcher_proj}, sb_included={args.sb_included}, ip_adj={args.ip_adj}, weeks_completed={args.weeks_completed}, mode={args.mode}")
     
-    repo_root = get_repo_root()
+    repo_root = Path(__file__).resolve().parent
+    cfg = load_config(repo_root / "config.yml")
 
     # if user did not pass weeks, derive from proj suffix (pre => 26)
     weeks = args.weeks_completed
@@ -131,9 +135,18 @@ if __name__ == "__main__":
         #default to _pre or full season projections
         weeks = cfg["defaults"].get("weeks_in_season", 26)
 
-    if args.mode == "points":
-        build_and_run_points(args.hitter_proj, args.pitcher_proj, args.sb_included, args.ip_adj, weeks, repo_root)
-    else:
-        build_and_run(args.hitter_proj, args.pitcher_proj, args.sb_included, args.ip_adj, weeks, repo_root)
+    # Legacy readers and exporters still use paths relative to the application.
+    # Scope that working directory to execution, including when a builder fails.
+    previous_directory = Path.cwd()
+    try:
+        os.chdir(repo_root)
+        if args.mode == "points":
+            build_and_run_points(args.hitter_proj, args.pitcher_proj, args.sb_included, args.ip_adj, weeks, repo_root, cfg)
+        else:
+            build_and_run(args.hitter_proj, args.pitcher_proj, args.sb_included, args.ip_adj, weeks, repo_root, cfg)
+    finally:
+        os.chdir(previous_directory)
 
-    
+
+if __name__ == "__main__":
+    main()
