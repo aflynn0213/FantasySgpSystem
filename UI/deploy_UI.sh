@@ -46,6 +46,7 @@ gcloud run deploy "$UI_SERVICE" \
   --region "$REGION" \
   --allow-unauthenticated \
   --service-account "$UI_SA" \
+  --set-env-vars "SGP_PROCESSING_JOB_PROJECT=$PROJECT_ID,SGP_PROCESSING_JOB_REGION=$REGION,SGP_PROCESSING_JOB_NAME=sgp-processing-job" \
   --memory 1Gi --min-instances 0 --max-instances 3
 echo "[✓] UI ready: $UI_SERVICE"
 

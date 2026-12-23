@@ -1,6 +1,7 @@
 streamlit
 pandas==3.1.0
 google-cloud-storage
+google-cloud-run
 numpy==2.5.5
 google-cloud-bigquery
 openpyxl

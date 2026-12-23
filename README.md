@@ -2355,6 +2355,24 @@ gcloud run deploy sgp-viewer \
 gcloud run jobs executions logs EXECUTION_ID --region us-central1
 ```
 
+The Streamlit viewer also provides a **Run processing** workflow. It submits
+one validated run configuration (period, hitter/pitcher systems, scoring mode,
+and optional settings) to the separate `sgp-processing-job` Cloud Run Job; form
+edits alone do not start an execution. Choose to refresh the selected inputs or
+use existing workbooks. Existing inputs missing from the job container are
+staged from GCS, and available GCS update times are shown in the UI. Refresh
+downloads and publishes only the workbooks needed by the selected run. The job
+is provisioned from the same image as the in-season job, with `python main.py`
+as its command. The per-run JSON configuration is passed as a job argument and
+does not modify `config.yml`. The deployment configuration grants the Streamlit
+service account `roles/run.invoker` on this job and configures its project,
+region, and job name. Processing and viewer deployments must use the same
+project and region. CLI invocations and the existing preseason/in-season
+entrypoints use the same validated processing workflow while retaining their
+existing defaults. The supported periods are `pre`, `td`, `ros`, and `eoy`;
+projection systems for non-EOY periods are `atc`, `oopsy`, and `batx` (EOY uses
+the season-stat inputs).
+
 ### Category Definitions
 
 | Category | Type     | Description                                          | Opportunity Stat |
