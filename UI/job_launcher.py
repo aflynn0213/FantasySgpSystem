@@ -1,74 +1,18 @@
-"""Validation and Cloud Run launch helpers for interactive processing runs."""
-
-from dataclasses import dataclass
+"""Cloud Run launch and execution-status helpers."""
 import os
-import re
 import time
-from typing import Optional
+
+from processing.run_config import RunConfig
 
 
-_PROJECTION_NAME = re.compile(
-    r"(?:eoy|[A-Za-z0-9][A-Za-z0-9-]*_(?:pre|td|ros|eoy))\Z",
-    re.IGNORECASE,
-)
-_MAX_WEEKS = 26
-
-
-@dataclass(frozen=True)
-class ProcessingOptions:
-    mode: str
-    hitter_projection: str
-    pitcher_projection: str
-    ip_adjustment: Optional[str]
-    include_stolen_bases: bool
-    weeks_completed: int
-
-    def validate(self):
-        if self.mode not in {"categories", "points"}:
-            raise ValueError("Choose either categories (SGP) or points processing.")
-        for label, value in (
-            ("Hitter projection", self.hitter_projection),
-            ("Pitcher projection", self.pitcher_projection),
-        ):
-            if not isinstance(value, str) or not _PROJECTION_NAME.fullmatch(value.strip()):
-                raise ValueError(
-                    f"{label} must use a supported name such as 'atc_pre' or 'batx_ros'."
-                )
-        if self.ip_adjustment and not _PROJECTION_NAME.fullmatch(
-            self.ip_adjustment.strip()
-        ):
-            raise ValueError(
-                "IP adjustment must use a projection name such as 'steamer_pre'."
-            )
-        if (
-            isinstance(self.weeks_completed, bool)
-            or not isinstance(self.weeks_completed, int)
-            or not 0 <= self.weeks_completed <= _MAX_WEEKS
-        ):
-            raise ValueError(f"Weeks completed must be between 0 and {_MAX_WEEKS}.")
-
-    def to_cli_args(self):
-        self.validate()
-        args = [
-            "main.py",
-            "--hitter_proj",
-            self.hitter_projection.strip(),
-            "--pitcher_proj",
-            self.pitcher_projection.strip(),
-            "--weeks_completed",
-            str(self.weeks_completed),
-            "--mode",
-            self.mode,
-        ]
-        if self.ip_adjustment and self.ip_adjustment.strip():
-            args.extend(["--ip_adj", self.ip_adjustment.strip()])
-        if self.include_stolen_bases:
-            args.append("--sb_included")
-        return args
+def job_args(config):
+    if not isinstance(config, RunConfig):
+        raise TypeError("config must be a RunConfig.")
+    return ["main.py", "--run-config-json", config.to_json()]
 
 
 def launch_processing_job(
-    options,
+    config,
     *,
     client=None,
     run_v2=None,
@@ -77,7 +21,9 @@ def launch_processing_job(
     job_name=None,
 ):
     """Start one isolated Cloud Run execution with its own CLI options."""
-    options.validate()
+    if not isinstance(config, RunConfig):
+        raise TypeError("config must be a RunConfig.")
+    config.validate()
     project_id = project_id or os.environ.get("SGP_PROCESSING_JOB_PROJECT")
     region = region or os.environ.get("SGP_PROCESSING_JOB_REGION", "us-central1")
     job_name = job_name or os.environ.get(
@@ -99,7 +45,7 @@ def launch_processing_job(
         overrides=run_v2.RunJobRequest.Overrides(
             container_overrides=[
                 run_v2.RunJobRequest.Overrides.ContainerOverride(
-                    args=options.to_cli_args()
+                    args=job_args(config)
                 )
             ]
         ),

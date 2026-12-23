@@ -20,9 +20,9 @@ steps:
       - -c
       - |
         set -euo pipefail
-        python -m pip install --no-cache-dir -r requirements.txt
+        python -m pip install --no-cache-dir -r requirements.txt -r UI/requirements.txt
         python -m pip check
-        python -m pytest -q tests
+        python -m pytest -q tests UI/tests
 
   # ── Step 1: Build & push the job image with layer caching ───────────────
   - name: gcr.io/cloud-builders/docker

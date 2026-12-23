@@ -15,6 +15,13 @@ from Points.PointsPitchers import PointsPitchers
 from Points.PointsProcessor import PointsProcessor
 from utils.inseason_export_sgp import export_sgp, export_points
 from utils.common_utils import load_config, use_config
+from processing.orchestrator import run_processing
+from processing.run_config import RunConfig
+
+
+def _projection_period(projection):
+    return "eoy" if projection == "eoy" else projection.rsplit("_", 1)[1]
+
 
 def build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
     """Run categories with the same config for all downstream consumers."""
@@ -68,8 +75,12 @@ def _build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_r
     print(f"[FINISHED] Exported SGP Results to {file_name}")
 
     if cfg.get("export", {}).get("separate_files", False):
-        file_name_hit = export_sgp(processor.hitters_df, sb_included, hitter_proj.split('_')[1], "hitting")
-        file_name_pit = export_sgp(processor.pitchers_df, False, pitcher_proj.split('_')[1], "pitching")
+        file_name_hit = export_sgp(
+            processor.hitters_df, sb_included, _projection_period(hitter_proj), "hitting"
+        )
+        file_name_pit = export_sgp(
+            processor.pitchers_df, False, _projection_period(pitcher_proj), "pitching"
+        )
         file_name_combined = export_sgp(processor.combined_df, sb_included, processor.suffix, "combined")
 
         print(f"[FINISHED] Exported SGP Hitter Results to {file_name_hit}")
@@ -98,8 +109,12 @@ def _build_and_run_points(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks,
     print(f"[FINISHED] Exported Points Results to {file_name}")
 
     if cfg.get("export", {}).get("separate_files", False):
-        file_name_hit = export_points(processor.hitters_df, sb_included, hitter_proj.split("_")[1], "hitting")
-        file_name_pit = export_points(processor.pitchers_df, False, pitcher_proj.split("_")[1], "pitching")
+        file_name_hit = export_points(
+            processor.hitters_df, sb_included, _projection_period(hitter_proj), "hitting"
+        )
+        file_name_pit = export_points(
+            processor.pitchers_df, False, _projection_period(pitcher_proj), "pitching"
+        )
         file_name_combined = export_points(processor.combined_df, sb_included, processor.suffix, "combined")
 
         print(f"[FINISHED] Exported Points Hitter Results to {file_name_hit}")
@@ -107,14 +122,32 @@ def _build_and_run_points(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks,
         print(f"[FINISHED] Exported Points Combined Results to {file_name_combined}")
 
 
-def main(argv=None):
-    """Run the CLI with application-relative paths and explicit builder config."""
-    parser = argparse.ArgumentParser(description="SGP / Points Processing Engine for Fantasy Baseball Projections")
-    parser.add_argument("-b", "--hitter_proj", type=str, required=True, help="e.g., atc_pre")
-    parser.add_argument("-p", "--pitcher_proj", type=str, required=True, help="e.g., atc_pre")
-    parser.add_argument("-a", "--ip_adj", type=str, default=None, help="(Optional) Projection system to use for IP adjustment for pitchers")
-    parser.add_argument("-sb", "--sb_included", action="store_true", default=False, help="Include SB in totals")
-    parser.add_argument("-wk", "--weeks_completed", type=int, default=None, help="Number of weeks completed in season (optional)")
+def build_parser():
+    parser = argparse.ArgumentParser(
+        description="SGP / Points Processing Engine for Fantasy Baseball Projections"
+    )
+    parser.add_argument("--run-config-json", help="Validated JSON configuration for one run.")
+    parser.add_argument("--period", choices=["pre", "td", "ros", "eoy"])
+    parser.add_argument("--hitter-system")
+    parser.add_argument("--pitcher-system")
+    parser.add_argument("--refresh-projections", action="store_true")
+    parser.add_argument("-b", "--hitter_proj", type=str, help="Legacy projection, e.g. atc_pre")
+    parser.add_argument("-p", "--pitcher_proj", type=str, help="Legacy projection, e.g. atc_pre")
+    parser.add_argument(
+        "-a",
+        "--ip_adj",
+        type=str,
+        default=None,
+        help="Optional projection system for pitcher IP adjustment",
+    )
+    parser.add_argument(
+        "-sb", "--sb_included", action="store_true", default=False,
+        help="Include SB in totals",
+    )
+    parser.add_argument(
+        "-wk", "--weeks_completed", type=int, default=None,
+        help="Number of weeks completed in season",
+    )
     parser.add_argument(
         "-m", "--mode",
         type=str,
@@ -122,28 +155,80 @@ def main(argv=None):
         choices=["categories", "points"],
         help="Scoring mode: 'categories' (default, SGP) or 'points' (weighted-sum points league)",
     )
+    return parser
 
+
+def run_config_from_args(args):
+    if args.run_config_json:
+        return RunConfig.from_json(args.run_config_json)
+    if args.period or args.hitter_system or args.pitcher_system:
+        config = RunConfig(
+            period=args.period,
+            hitter_system=args.hitter_system,
+            pitcher_system=args.pitcher_system,
+            mode=args.mode,
+            include_stolen_bases=args.sb_included,
+            ip_adjustment=args.ip_adj,
+            weeks_completed=args.weeks_completed,
+            refresh_projections=args.refresh_projections,
+        )
+        config.validate()
+        return config
+    return RunConfig.from_legacy_args(
+        args.hitter_proj,
+        args.pitcher_proj,
+        mode=args.mode,
+        include_stolen_bases=args.sb_included,
+        ip_adjustment=args.ip_adj,
+        weeks_completed=args.weeks_completed,
+        refresh_projections=args.refresh_projections,
+    )
+
+
+def main(argv=None):
+    """Run a validated configuration through the shared processing workflow."""
+    parser = build_parser()
     args = parser.parse_args(argv)
-    print(f"Running with hitter_proj={args.hitter_proj}, pitcher_proj={args.pitcher_proj}, sb_included={args.sb_included}, ip_adj={args.ip_adj}, weeks_completed={args.weeks_completed}, mode={args.mode}")
-    
+    try:
+        run_config = run_config_from_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+
     repo_root = Path(__file__).resolve().parent
-    cfg = load_config(repo_root / "config.yml")
-
-    # if user did not pass weeks, derive from proj suffix (pre => 26)
-    weeks = args.weeks_completed
-    if weeks is None:
-        #default to _pre or full season projections
-        weeks = cfg["defaults"].get("weeks_in_season", 26)
-
-    # Legacy readers and exporters still use paths relative to the application.
-    # Scope that working directory to execution, including when a builder fails.
     previous_directory = Path.cwd()
+
+    def calculate(config, cfg, root):
+        weeks = config.weeks_completed
+        if weeks is None:
+            weeks = cfg.get("defaults", {}).get("weeks_in_season", 26)
+        if config.mode == "points":
+            return build_and_run_points(
+                config.hitter_projection,
+                config.pitcher_projection,
+                config.include_stolen_bases,
+                config.ip_adjustment,
+                weeks,
+                root,
+                cfg,
+            )
+        return build_and_run(
+            config.hitter_projection,
+            config.pitcher_projection,
+            config.include_stolen_bases,
+            config.ip_adjustment,
+            weeks,
+            root,
+            cfg,
+        )
+
     try:
         os.chdir(repo_root)
-        if args.mode == "points":
-            build_and_run_points(args.hitter_proj, args.pitcher_proj, args.sb_included, args.ip_adj, weeks, repo_root, cfg)
-        else:
-            build_and_run(args.hitter_proj, args.pitcher_proj, args.sb_included, args.ip_adj, weeks, repo_root, cfg)
+        return run_processing(
+            run_config,
+            repo_root,
+            calculate,
+            config_loader=load_config,
+        )
     finally:
         os.chdir(previous_directory)
 

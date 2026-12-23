@@ -11,10 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import publication.db_store as db
 from UI.database import get_read_engine
 from UI.job_launcher import (
-    ProcessingOptions,
     launch_processing_job,
     wait_for_processing_job,
 )
+from processing.input_store import get_input_metadata
+from processing.run_config import PROJECTION_SYSTEMS, RunConfig
 
 BUCKET = "fantasysgpsystem-outputs"
 
@@ -143,13 +144,47 @@ def processing_view():
         "Each submission starts an isolated Cloud Run job. Changing form values "
         "does not start a run."
     )
+    period = st.selectbox("Projection period", ["pre", "td", "ros", "eoy"])
+    if period == "eoy":
+        hitter_system = pitcher_system = "eoy"
+        st.caption("EOY uses the season-stat projection inputs.")
+    else:
+        hitter_col, pitcher_col = st.columns(2)
+        hitter_system = hitter_col.selectbox(
+            "Hitter projection system", PROJECTION_SYSTEMS
+        )
+        pitcher_system = pitcher_col.selectbox(
+            "Pitcher projection system", PROJECTION_SYSTEMS
+        )
+    ip_adjustment = st.selectbox(
+        "Optional pitcher IP adjustment",
+        ["None", *PROJECTION_SYSTEMS],
+    )
+
+    try:
+        metadata_config = RunConfig(
+            period=period,
+            hitter_system=hitter_system,
+            pitcher_system=pitcher_system,
+            ip_adjustment=None if ip_adjustment == "None" else ip_adjustment,
+        )
+        metadata_config.validate()
+        metadata = get_input_metadata(metadata_config)
+        st.caption("Last refreshed input workbooks (when available):")
+        for item in metadata:
+            updated = item["updated"]
+            label = updated.isoformat() if updated else "Not found in GCS"
+            st.caption(f"{item['blob_name']}: {label}")
+    except Exception as exc:
+        st.warning(f"Could not load input refresh metadata: {exc}")
+
+    input_action = st.radio(
+        "Projection inputs",
+        ["Use existing workbooks", "Refresh selected workbooks"],
+        horizontal=True,
+    )
     with st.form("processing_options"):
         mode = st.selectbox("Scoring mode", ["categories", "points"])
-        hitter_projection = st.text_input("Hitter projection", value="atc_pre")
-        pitcher_projection = st.text_input("Pitcher projection", value="atc_pre")
-        ip_adjustment = st.text_input(
-            "Optional pitcher IP adjustment", help="For example: steamer_pre"
-        )
         include_stolen_bases = st.checkbox("Include stolen bases in totals")
         weeks_completed = st.number_input(
             "Weeks completed",
@@ -163,24 +198,29 @@ def processing_view():
     if not submitted:
         return
 
-    options = ProcessingOptions(
+    config = RunConfig(
+        period=period,
+        hitter_system=hitter_system,
+        pitcher_system=pitcher_system,
         mode=mode,
-        hitter_projection=hitter_projection,
-        pitcher_projection=pitcher_projection,
-        ip_adjustment=ip_adjustment,
+        ip_adjustment=None if ip_adjustment == "None" else ip_adjustment,
         include_stolen_bases=include_stolen_bases,
         weeks_completed=int(weeks_completed),
+        refresh_projections=input_action == "Refresh selected workbooks",
     )
     try:
-        options.validate()
+        config.validate()
     except ValueError as exc:
         st.error(str(exc))
         return
 
     try:
         with st.status("Launching processing job...", expanded=True) as status:
-            operation = launch_processing_job(options)
-            status.update(label="Processing job is running...", state="running")
+            operation = launch_processing_job(config)
+            status.update(
+                label="Processing job is running (input preparation, calculation, and publication)...",
+                state="running",
+            )
             execution = wait_for_processing_job(operation)
             status.update(label="Processing completed successfully.", state="complete")
         if getattr(execution, "log_uri", ""):

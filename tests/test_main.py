@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 import main as app
+from processing.run_config import RunConfig
 from utils import common_utils as common
 
 
@@ -50,6 +51,13 @@ def test_cli_resolves_application_paths_and_injects_config(monkeypatch, tmp_path
     cfg = {"defaults": {"weeks_in_season": 24}}
     load_config = Mock(return_value=cfg)
     monkeypatch.setattr(app, "load_config", load_config)
+    monkeypatch.setattr(
+        app,
+        "run_processing",
+        lambda config, root, calculate, config_loader: calculate(
+            config, config_loader(root / "config.yml"), root
+        ),
+    )
     calls = []
 
     def build(*args):
@@ -72,9 +80,42 @@ def test_cli_resolves_application_paths_and_injects_config(monkeypatch, tmp_path
 def test_cli_restores_directory_on_failure(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(app, "load_config", Mock(return_value={"defaults": {}}))
+    monkeypatch.setattr(
+        app,
+        "run_processing",
+        lambda config, root, calculate, config_loader: calculate(
+            config, config_loader(root / "config.yml"), root
+        ),
+    )
     monkeypatch.setattr(app, "build_and_run", Mock(side_effect=RuntimeError("builder failed")))
     with pytest.raises(RuntimeError, match="builder failed"):
         app.main(["-b", "atc_pre", "-p", "atc_pre"])
+    assert Path.cwd() == tmp_path
+
+
+def test_cli_accepts_serialized_run_configuration(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    cfg = {"defaults": {"weeks_in_season": 20}}
+    monkeypatch.setattr(app, "load_config", Mock(return_value=cfg))
+    builder = Mock()
+    monkeypatch.setattr(app, "build_and_run", builder)
+    run_config = RunConfig(
+        "pre", "atc", "oopsy", weeks_completed=9, refresh_projections=True
+    )
+    run_calls = []
+
+    def run(config, root, calculate, config_loader):
+        run_calls.append(config)
+        return calculate(config, config_loader(root / "config.yml"), root)
+
+    monkeypatch.setattr(app, "run_processing", run)
+
+    app.main(["--run-config-json", run_config.to_json()])
+
+    assert run_calls == [run_config]
+    assert builder.call_args.args == (
+        "atc_pre", "oopsy_pre", False, None, 9, ROOT, cfg
+    )
     assert Path.cwd() == tmp_path
 
 
@@ -159,6 +200,13 @@ def test_main_reads_application_config_despite_previous_cache(monkeypatch, tmp_p
     monkeypatch.setattr(common, "_config_cache", previous_config)
     build = Mock()
     monkeypatch.setattr(app, "build_and_run", build)
+    monkeypatch.setattr(
+        app,
+        "run_processing",
+        lambda config, root, calculate, config_loader: calculate(
+            config, config_loader(root / "config.yml"), root
+        ),
+    )
 
     app.main(["-b", "atc_pre", "-p", "atc_pre"])
 
