@@ -1,0 +1,117 @@
+"""Regression coverage for the CLI's import and execution boundaries."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+from unittest.mock import Mock
+
+import pytest
+
+import main as app
+
+
+ROOT = Path(app.__file__).resolve().parent
+
+
+@pytest.mark.parametrize("docker", [False, True])
+def test_fresh_import_has_no_process_or_config_side_effects(tmp_path, docker):
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT)
+    env.pop("RUNNING_IN_DOCKER", None)
+    if docker:
+        env["RUNNING_IN_DOCKER"] = "1"
+    result = subprocess.run(
+        [sys.executable, "-c", """
+from pathlib import Path
+from unittest.mock import patch
+from utils import common_utils
+
+before = Path.cwd()
+assert common_utils._config_cache is None
+with patch('os.chdir', side_effect=AssertionError('import changed cwd')), \
+     patch('subprocess.check_output', side_effect=AssertionError('import ran git')), \
+     patch.object(common_utils, 'load_config', side_effect=AssertionError('import loaded config')):
+    import main
+assert Path.cwd() == before
+assert common_utils._config_cache is None
+assert not hasattr(main, 'cfg')
+"""],
+        cwd=tmp_path, env=env, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("mode", ["categories", "points"])
+@pytest.mark.parametrize("weeks", [None, 8])
+def test_cli_resolves_application_paths_and_injects_config(monkeypatch, tmp_path, mode, weeks):
+    monkeypatch.chdir(tmp_path)
+    cfg = {"defaults": {"weeks_in_season": 24}}
+    load_config = Mock(return_value=cfg)
+    monkeypatch.setattr(app, "load_config", load_config)
+    calls = []
+
+    def build(*args):
+        assert Path.cwd() == ROOT
+        calls.append(args)
+
+    builder = "build_and_run_points" if mode == "points" else "build_and_run"
+    monkeypatch.setattr(app, builder, build)
+    argv = ["-b", "atc_pre", "-p", "oopsy_pre", "-a", "atc", "-sb", "-m", mode]
+    if weeks is not None:
+        argv.extend(["-wk", str(weeks)])
+    app.main(argv)
+
+    load_config.assert_called_once_with(ROOT / "config.yml")
+    assert calls == [("atc_pre", "oopsy_pre", True, "atc", weeks or 24, ROOT, cfg)]
+    assert calls[0][-1] is cfg
+    assert Path.cwd() == tmp_path
+
+
+def test_cli_restores_directory_on_failure(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(app, "load_config", Mock(return_value={"defaults": {}}))
+    monkeypatch.setattr(app, "build_and_run", Mock(side_effect=RuntimeError("builder failed")))
+    with pytest.raises(RuntimeError, match="builder failed"):
+        app.main(["-b", "atc_pre", "-p", "atc_pre"])
+    assert Path.cwd() == tmp_path
+
+
+def test_help_does_not_load_config_or_change_directory(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    load_config = Mock(side_effect=AssertionError("help loaded config"))
+    monkeypatch.setattr(app, "load_config", load_config)
+    with pytest.raises(SystemExit) as error:
+        app.main(["--help"])
+    assert error.value.code == 0
+    load_config.assert_not_called()
+    assert Path.cwd() == tmp_path
+
+
+@pytest.mark.parametrize("mode", ["categories", "points"])
+@pytest.mark.parametrize("separate_files", [False, True])
+def test_builders_use_injected_configuration(monkeypatch, tmp_path, mode, separate_files):
+    cfg = {
+        "league_params": {"workbook_path": "custom/history.xlsx", "parameters_sheet": "Custom"},
+        "export": {"separate_files": separate_files},
+    }
+    collaborators = {}
+    for name in (
+        "ExcelProjectionLoader", "ExcelLeagueHistLoader", "SgpParams", "TeamProcessor",
+        "SgpCalculator", "SgpHitters", "SgpPitchers", "SgpProcessor",
+        "PointsHitters", "PointsPitchers", "PointsProcessor", "export_sgp", "export_points",
+    ):
+        collaborators[name] = Mock()
+        monkeypatch.setattr(app, name, collaborators[name])
+    monkeypatch.setattr(app, "load_config", Mock(side_effect=AssertionError("builder loaded config")))
+
+    builder = app.build_and_run_points if mode == "points" else app.build_and_run
+    builder("atc_pre", "oopsy_pre", True, "atc", 26, tmp_path, cfg)
+
+    collaborators["ExcelProjectionLoader"].assert_called_once_with(base_dir=tmp_path, weeks=26)
+    if mode == "categories":
+        collaborators["ExcelLeagueHistLoader"].assert_called_once_with(
+            workbook_path=os.path.join(tmp_path, "custom/history.xlsx"), sheet_name="Custom",
+        )
+    exporter = collaborators["export_points" if mode == "points" else "export_sgp"]
+    assert exporter.call_count == (3 if separate_files else 0)
