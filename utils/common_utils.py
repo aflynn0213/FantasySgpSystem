@@ -3,11 +3,6 @@ from typing import Any
 import os
 import time
 import pandas as pd 
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.common.exceptions import TimeoutException
 from utils.docker_running import is_running_in_docker
 import subprocess
 import yaml
@@ -31,6 +26,11 @@ def download_from_bucket(bucket_name, blob_path, local_path):
 
 def download_fangraphs_csv(DOWNLOAD_FOLDER, driver, url, save_path, retries=3):
     """Navigates to FanGraphs projections page, clicks 'Export Data', and downloads CSV."""
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.support.ui import WebDriverWait
+    from selenium.webdriver.support import expected_conditions as EC
+    from selenium.common.exceptions import TimeoutException
+
     print(f"Navigating to: {url}")
     driver.get(url)
     wait = WebDriverWait(driver, 30)
