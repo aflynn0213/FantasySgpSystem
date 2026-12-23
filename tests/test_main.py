@@ -16,6 +16,13 @@ from utils import common_utils as common
 ROOT = Path(app.__file__).resolve().parent
 
 
+def test_repo_root_does_not_depend_on_git_or_current_directory(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RUNNING_IN_DOCKER", raising=False)
+
+    assert Path(common.get_repo_root()) == ROOT
+
+
 @pytest.mark.parametrize("docker", [False, True])
 def test_fresh_import_has_no_process_or_config_side_effects(tmp_path, docker):
     env = os.environ.copy()

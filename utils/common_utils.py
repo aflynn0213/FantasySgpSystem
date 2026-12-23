@@ -6,7 +6,7 @@ import os
 import time
 import pandas as pd 
 from utils.docker_running import is_running_in_docker
-import subprocess
+
 import yaml
 
 def is_gcs_enabled() -> bool:
@@ -191,12 +191,7 @@ def publish_dataset(local_file_path, source_path, bucket_name="fantasysgpsystem-
 
 
 def get_repo_root() -> str:
-    if os.environ.get("RUNNING_IN_DOCKER"):
-        return "/FantasySgpSystem"
-    return subprocess.check_output(
-        ["git", "rev-parse", "--show-toplevel"],
-        text=True
-    ).strip()
+    return str(Path(__file__).resolve().parents[1])
 
 _config_cache = None
 _active_config = ContextVar("active_config", default=None)
