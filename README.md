@@ -354,76 +354,66 @@ flowchart LR
 
 ## Component Deep Dive
 
-### 1. Data Collection (`update_scripts/update_stats.py`)
+### 1. Data Collection (`update_scripts/get_projections_stats.py`)
 
-#### Purpose
-Automates web scraping of FanGraphs projection systems and current season statistics using Selenium.
+One downloader shares browser login, API/CSV handling, Excel conversion, and
+publication. Choose a mode explicitly; there is no download-everything default.
 
-#### Scraping Flow
+| Mode | Downloads |
+| --- | --- |
+| `preseason` | Configured full-season projections and their auction exports |
+| `inseason` | Actual season-to-date stats, configured ROS projections, and ROS auction exports |
+| `eoy` | Completed-season actual stats and actual-season auction exports |
 
-```mermaid
-sequenceDiagram
-    participant Script as update_stats.py
-    participant Chrome as Chrome Driver
-    participant FG as FanGraphs
-    participant GCS as Cloud Storage
-    
-    Script->>Script: Load credentials from .env
-    Script->>Chrome: Initialize WebDriver with profile
-    Script->>FG: Check if already logged in via profile
-    
-    alt Profile has valid session
-        FG-->>Chrome: Already authenticated
-    else Profile needs login
-        Chrome->>FG: Navigate to login page
-        FG-->>Chrome: Return login form
-        Chrome->>FG: Submit credentials
-        FG-->>Chrome: Set authentication in profile
-    end
-    
-    loop For each projection URL
-        Script->>Chrome: Navigate to projection page
-        Chrome->>FG: Request data
-        FG-->>Chrome: Return HTML table
-        Script->>Chrome: Click "Export Data" button
-        Chrome->>FG: Request CSV download
-        FG-->>Chrome: Download CSV file
-        Script->>Script: Convert CSV to Excel
-        Script->>GCS: Upload Excel to bucket
-    end
-    
-    Script->>Chrome: Close browser
+```bash
+python update_scripts/get_projections_stats.py --mode preseason --dry-run
+python update_scripts/get_projections_stats.py --mode preseason
+python update_scripts/get_projections_stats.py --mode inseason --stats-season 2027
+python update_scripts/get_projections_stats.py --mode eoy --stats-season 2026
 ```
 
-#### Key Features
+`--dry-run` previews URLs and destinations without credentials or network access.
+The initial config selects 2026 actual stats and the 2027 projection release.
+For `inseason`, stats and projection seasons must match; update `stats_season`
+when the new season starts, or override it as shown above. Modes determine
+publication periods: `preseason`, `td` for in-season actuals, `ros`, or `eoy`.
 
-**Chrome Profile Management:**
-```python
-# Docker environment - persistent profile directory
-if is_running_in_docker():
-    options.add_argument("--user-data-dir=/chrome_profile")
-    options.add_argument("--headless=new")
-else:
-    # Local development - local profile directory
-    profile_path = Path("./chrome_profile").resolve()
-    options.add_argument(f"--user-data-dir={profile_path}")
-```
+`downloads.projection_systems` selects preseason systems (OOPSY for both roles).
+`downloads.ros_systems` selects in-season systems (BAT X hitters and OOPSY pitchers,
+matching the in-season runner). Both map output filename suffixes to FanGraphs
+slugs, separately for hitting and pitching. ROS is projected future production,
+not actual stats. Its files go to `ros/fangraphs_{role}_{system}_ros.xlsx`, with
+matching `auction_calculator_exports/auc_calc_{role}_{system}_ros.xlsx` files.
+In-season runs do not refresh preseason projections or end-of-year auction files.
+The existing to-date calculator still requires its preseason input workbooks.
 
-**Docker/Selenium Grid Support:**
-```python
-if is_running_in_docker():
-    options.add_argument("--headless")
-    driver = webdriver.Remote(
-        command_executor=SELENIUM_GRID_URL,
-        options=options
-    )
-```
+Actual-stat URLs set both `season` and `season1`; end-of-year auction URLs use
+that year as `proj`. Projection and ROS URLs serve FanGraphs' current release;
+`projection_season` labels publication metadata and does not select a historical
+release. Verify the release before changing it. CLI `--stats-season` and
+`--projection-season` override the corresponding configuration values.
+Auction URLs use configured league teams, roster, categories, and budget.
+`stats_min_pa` and `stats_min_ip` retain thresholds of 100 and 40; set them to 0
+for all players.
 
-**Data Sources Scraped:**
-- `fangraphs_hitting_stats`: Current season hitting statistics
-- `fangraphs_pitching_stats`: Current season pitching statistics
-- `auc_calc_hitting_*`: Auction calculator projections (for playing time)
-- `auc_calc_pitching_*`: Pitcher auction projections
+Actual stats, preseason projections, and ROS projections attempt JSON using the
+authenticated browser session, with Selenium CSV fallback on API failure.
+Actual stats fetch every page through `totalCount`, validating IDs, season,
+and required columns before writing. Auction exports also attempt the auction API
+first, with Selenium CSV fallback for request or response-validation failures.
+The API reuses the generated league query, fixes `possrc=games`, and preserves
+the captured defaults (`dc=0`, `adp=1000`, `adptf=30`, `aav=avg_salary`,
+`tiersd=0.15`). Mode-specific position-eligibility thresholds are not implemented.
+Existing output filenames and publication paths remain loader-compatible.
+
+Set `FANGRAPHS_USERNAME` and `FANGRAPHS_PASSWORD` in the environment or repository
+`.env`. Imports, `--help`, and `--dry-run` do not start Chrome. Downloads use an
+isolated temporary directory, and the browser closes even on failure. File paths
+resolve relative to the application rather than the caller's working directory.
+
+Compatibility aliases remain: `refresh_projections.py` selects `preseason`,
+and `update_stats.py` selects `inseason`. Repository callers use the unified
+script directly. Use explicit `--mode eoy` for completed-season refreshes.
 
 ### 2. Data Loaders (`Sgp/loaders/`)
 
@@ -1070,7 +1060,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    Trigger[Scheduled Trigger<br/>or Manual Run] --> UpdateStats[update_stats.py]
+    Trigger[Scheduled Trigger<br/>or Manual Run] --> UpdateStats[get_projections_stats.py]
     
     UpdateStats --> Scrape1[Scrape Current Stats<br/>fangraphs_hitting_stats<br/>fangraphs_pitching_stats]
     UpdateStats --> Scrape2[Scrape ROS Projections<br/>batx_ros, oopsy_ros]
@@ -1256,25 +1246,18 @@ gcloud run services update sgp-viewer \
 
 #### entrypoints/inseason_entrypoint.sh
 
+Set `WEEKS_COMPLETED` explicitly, or set `SEASON_START=YYYY-MM-DD` so the runner
+calculates completed weeks, clamped to 0?26. There is no hardcoded season date.
+Keep this date aligned with the actual-stat season and your league calendar.
+
 ```bash
-#!/bin/bash
-set -e
-
-# Calculate current week
-CURRENT_WEEK=$(python -c "from datetime import datetime; \
-    print(min(26, (datetime.today() - datetime(2025, 3, 24)).days // 7))")
-
-# Update stats from FanGraphs
-python update_scripts/update_stats.py
-
-# Calculate season-to-date SGP
-python main.py -b atc_td -p atc_td -wk $CURRENT_WEEK
-
-# Calculate rest-of-season SGP
-python main.py -b batx_ros -p oopsy_ros -wk $CURRENT_WEEK
+WEEKS_COMPLETED=10 bash entrypoints/inseason_entrypoint.sh
 ```
 
-**Automatic Week Calculation**: Uses season start date (March 24, 2025) to determine current week.
+The runner's download command remains commented out, as before. To refresh
+actual stats and ROS manually, run `python update_scripts/get_projections_stats.py
+--mode inseason --stats-season 2027`. The ATC/to-date calculation still needs its preseason ATC projection and auction
+workbooks; the ROS inputs are supplied by the in-season download mode.
 
 ---
 
@@ -1916,37 +1899,17 @@ echo "Backup complete: backups/gcs_backup_$DATE.tar.gz"
 
 #### Adding a New Projection System
 
-1. **Update FanGraphs URLs** in `update_scripts/update_stats.py`:
-
-```python
-PROJECTIONS_URLS = {
-    # Existing systems...
-    
-    # New system
-    "fangraphs_hitting_newproj": "https://www.fangraphs.com/projections?...",
-    "fangraphs_pitching_newproj": "https://www.fangraphs.com/projections?...",
-    "auc_calc_hitting_newproj": "https://www.fangraphs.com/fantasy-tools/auction-calculator?...",
-    "auc_calc_pitching_newproj": "https://www.fangraphs.com/fantasy-tools/auction-calculator?...",
-}
-```
-
-2. **Run data collection:**
+Add the system under `downloads.projection_systems` in `config.yml` for each
+role. Keys are output filename suffixes; values are FanGraphs API/auction slugs.
+For example, add `atc: atc` to both `hitting` and `pitching` to enable ATC.
 
 ```bash
-python update_scripts/update_stats.py
+python update_scripts/get_projections_stats.py --mode preseason --dry-run
+python update_scripts/get_projections_stats.py --mode preseason
+python main.py -b atc_pre -p atc_pre
 ```
 
-3. **Calculate SGP:**
-
-```bash
-python main.py -b newproj_pre -p newproj_pre
-```
-
-4. **Verify outputs:**
-
-```bash
-ls outputs/sgp_*_newproj_*.xlsx
-```
+Generated auction URLs automatically use the same league configuration.
 
 ---
 
@@ -1970,15 +1933,13 @@ TimeoutException: Message: Could not find 'Export Data' button
 
 1. **Check authentication:**
 ```bash
-# Clear Chrome profile and re-authenticate
-rm -rf ./chrome_profile
-# or for Docker: rm -rf /chrome_profile
-python update_scripts/update_stats.py
+# Check FANGRAPHS_USERNAME and FANGRAPHS_PASSWORD, then retry
+python update_scripts/get_projections_stats.py --mode inseason --stats-season 2027
 ```
 
 2. **Increase timeout:**
 ```python
-# In update_stats.py
+# In get_projections_stats.py
 wait = WebDriverWait(driver, 60)  # Increase from 30 to 60
 ```
 
@@ -2015,9 +1976,10 @@ print(driver.page_source)  # Print HTML
 2. **Check week calculation:**
 ```python
 # Verify season start date is correct
-from datetime import datetime
-season_start = datetime(2025, 3, 24)
-weeks = (datetime.today() - season_start).days // 7
+import os
+from datetime import date
+season_start = date.fromisoformat(os.environ["SEASON_START"])
+weeks = max(0, min(26, (date.today() - season_start).days // 7))
 print(f"Current week: {weeks}")  # Should be 0-26
 ```
 
@@ -2239,7 +2201,7 @@ FantasySgpSystem/
 │
 ├── update_scripts/                 # Data collection
 │   ├── update_stats.py             # Selenium scraping
-│   └── refresh_excel_projections.py
+│   └── refresh_projections.py
 │
 ├── utils/                          # Utilities
 │   ├── common_utils.py             # GCS, config, helpers
@@ -2303,11 +2265,11 @@ python main.py -b atc_pre -p atc_pre -a steamer_pre
 #### Data Collection Commands
 
 ```bash
-# Update all current season stats and projections
-python update_scripts/update_stats.py
+# Download completed-season stats and actual-season auction exports
+python update_scripts/get_projections_stats.py --mode eoy
 
-# Refresh specific projection system
-python update_scripts/refresh_excel_projections.py --system atc
+# Refresh only the systems configured in downloads.projection_systems
+python update_scripts/get_projections_stats.py --mode preseason
 ```
 
 #### Docker Commands
