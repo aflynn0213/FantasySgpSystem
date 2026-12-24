@@ -10,6 +10,7 @@ import pytest
 
 import main as app
 from utils import common_utils as common
+from openpyxl import Workbook
 
 
 ROOT = Path(app.__file__).resolve().parent
@@ -91,9 +92,15 @@ def test_help_does_not_load_config_or_change_directory(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("mode", ["categories", "points"])
 @pytest.mark.parametrize("separate_files", [False, True])
-def test_builders_use_injected_configuration(monkeypatch, tmp_path, mode, separate_files):
+def test_builders_use_injected_configuration(
+    monkeypatch, tmp_path, mode, separate_files, capsys
+):
     cfg = {
-        "league_params": {"workbook_path": "custom/history.xlsx", "parameters_sheet": "Custom"},
+        "league_params": {
+            "source": "parameters",
+            "workbook_path": "custom/history.xlsx",
+            "parameters_sheet": "Custom",
+        },
         "export": {"separate_files": separate_files},
         "defaults": {"num_teams": 3, "num_starters": 2, "num_relievers": 1},
         "points": {"hitters": {"HR": 7}},
@@ -103,7 +110,8 @@ def test_builders_use_injected_configuration(monkeypatch, tmp_path, mode, separa
     monkeypatch.setattr(common, "_config_cache", previous_config)
     collaborators = {}
     for name in (
-        "ExcelProjectionLoader", "ExcelLeagueHistLoader", "SgpParams", "TeamProcessor",
+        "ExcelProjectionLoader", "ExcelLeagueHistLoader",
+        "SeasonWorkbookLeagueHistLoader", "SgpParams", "TeamProcessor",
         "SgpCalculator", "SgpHitters", "SgpPitchers", "SgpProcessor",
         "PointsHitters", "PointsPitchers", "PointsProcessor", "export_sgp", "export_points",
     ):
@@ -120,12 +128,21 @@ def test_builders_use_injected_configuration(monkeypatch, tmp_path, mode, separa
 
     # Check configuration during construction, combined export, and optional exports.
     collaborators["ExcelProjectionLoader"].side_effect = check_downstream_config
+    collaborators["SgpParams"].return_value.replacement_levels = {"HR": 18.5}
+    collaborators["SgpParams"].return_value.cat_stds = {"HR": 7.1}
     processor = collaborators["PointsProcessor" if mode == "points" else "SgpProcessor"]
     getattr(processor.return_value, "export_points" if mode == "points" else "export_sgp").side_effect = check_downstream_config
     collaborators["export_points" if mode == "points" else "export_sgp"].side_effect = check_downstream_config
 
     builder = app.build_and_run_points if mode == "points" else app.build_and_run
     builder("atc_pre", "oopsy_pre", True, "atc", 26, tmp_path, cfg)
+
+    output = capsys.readouterr().out
+    if mode == "categories":
+        assert "[LEAGUE PARAMETERS] Loader:" in output
+        assert "HR: replacement=18.5000000000, sgp_std=7.1000000000" in output
+    else:
+        assert "[LEAGUE PARAMETERS]" not in output
 
     collaborators["ExcelProjectionLoader"].assert_called_once_with(base_dir=tmp_path, weeks=26)
     if mode == "categories":
@@ -135,6 +152,94 @@ def test_builders_use_injected_configuration(monkeypatch, tmp_path, mode, separa
     exporter = collaborators["export_points" if mode == "points" else "export_sgp"]
     assert exporter.call_count == (3 if separate_files else 0)
     assert common.load_config() is previous_config
+
+
+def test_season_sheet_history_source_uses_configured_weights_and_roster_divisors(
+    monkeypatch, tmp_path
+):
+    cfg = {
+        "league_params": {
+            "source": "season_sheets",
+            "workbook_path": "included/history.xlsx",
+            "season_weights": {2026: 5, 2025: 4},
+        },
+        "defaults": {
+            "num_teams": 12,
+            "num_bats": 13,
+            "num_starters": 8,
+            "num_relievers": 4,
+        },
+        "categories": {
+            "hitters": {"counting": ["R", "HR"]},
+            "pitchers": {"counting": ["SO", "QS", "SV_HLD"]},
+        },
+    }
+    loader = Mock()
+    constructor = Mock(return_value=loader)
+    monkeypatch.setattr(app, "SeasonWorkbookLeagueHistLoader", constructor)
+
+    result = app._create_league_history_loader(tmp_path, cfg)
+
+    assert result is loader
+    constructor.assert_called_once_with(
+        workbook_path=os.path.join(tmp_path, "included/history.xlsx"),
+        season_weights={2026: 5, 2025: 4},
+        lower_is_better=("ERA", "WHIP"),
+        category_divisors={
+            "R": 13,
+            "HR": 13,
+            "SO": 12,
+            "QS": 8,
+            "SV_HLD": 4,
+        },
+        expected_team_count=12,
+    )
+
+
+def test_auto_history_source_selects_calculation_for_year_sheets(
+    monkeypatch, tmp_path
+):
+    history_path = tmp_path / "seasons.xlsx"
+    workbook = Workbook()
+    workbook.active.title = "2024"
+    workbook.save(history_path)
+    cfg = {
+        "league_params": {
+            "source": "auto",
+            "workbook_path": "seasons.xlsx",
+        },
+        "defaults": {"num_teams": 12},
+    }
+    constructor = Mock()
+    monkeypatch.setattr(app, "SeasonWorkbookLeagueHistLoader", constructor)
+
+    app._create_league_history_loader(tmp_path, cfg)
+
+    constructor.assert_called_once()
+
+
+def test_auto_history_source_preserves_legacy_parameters_workbooks(
+    monkeypatch, tmp_path
+):
+    history_path = tmp_path / "legacy.xlsx"
+    workbook = Workbook()
+    workbook.active.title = "Parameters"
+    workbook.save(history_path)
+    cfg = {
+        "league_params": {
+            "source": "auto",
+            "workbook_path": "legacy.xlsx",
+        },
+    }
+    constructor = Mock()
+    monkeypatch.setattr(app, "ExcelLeagueHistLoader", constructor)
+
+    app._create_league_history_loader(tmp_path, cfg)
+
+    constructor.assert_called_once_with(
+        workbook_path=os.path.join(tmp_path, "legacy.xlsx"),
+        sheet_name="Parameters",
+    )
 
 
 @pytest.mark.parametrize("builder", [app.build_and_run, app.build_and_run_points])
