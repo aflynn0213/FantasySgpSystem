@@ -2,8 +2,11 @@ import argparse
 import os
 from pathlib import Path
 
+from openpyxl import load_workbook
+
 from Sgp.loaders.ExcelProjectionLoader import ExcelProjectionLoader
 from Sgp.loaders.ExcelLeagueHistLoader import ExcelLeagueHistLoader
+from Sgp.loaders.SeasonWorkbookLeagueHistLoader import SeasonWorkbookLeagueHistLoader
 from Sgp.params.SgpParams import SgpParams
 from Sgp.processor.TeamProcessor import TeamProcessor
 from Sgp.processor.SgpProcessor import SgpProcessor
@@ -16,6 +19,81 @@ from Points.PointsProcessor import PointsProcessor
 from utils.inseason_export_sgp import export_sgp, export_points
 from utils.common_utils import load_config, use_config
 
+
+def _league_history_category_divisors(cfg, overrides=None):
+    defaults = cfg.get("defaults", {})
+    num_bats = defaults.get("num_bats", 1)
+    num_starters = defaults.get("num_starters", 0)
+    num_relievers = defaults.get("num_relievers", 0)
+    pitcher_count = num_starters + num_relievers
+
+    categories = cfg.get("categories", {})
+    hitter_counting = categories.get("hitters", {}).get("counting", [])
+    pitcher_counting = categories.get("pitchers", {}).get("counting", [])
+    divisors = {category: num_bats for category in hitter_counting}
+    for category in pitcher_counting:
+        normalized = str(category).strip().upper()
+        if normalized == "QS":
+            divisors[category] = num_starters
+        elif normalized in {"SV_HLD", "SVHD", "SV/HLD"}:
+            divisors[category] = num_relievers
+        else:
+            divisors[category] = pitcher_count
+
+    divisors.update(overrides or {})
+    return divisors
+
+
+def _create_league_history_loader(repo_root, cfg):
+    league_params = cfg.get("league_params", {})
+    workbook_path = os.path.join(repo_root, league_params["workbook_path"])
+    source = league_params.get("source", "parameters")
+    parameters_sheet = league_params.get("parameters_sheet", "Parameters")
+
+    if source == "auto":
+        workbook = load_workbook(workbook_path, data_only=True, read_only=True)
+        try:
+            has_parameters = parameters_sheet in workbook.sheetnames
+            has_season_sheets = any(
+                sheet.title.isdigit() for sheet in workbook.worksheets
+            )
+        finally:
+            workbook.close()
+        if has_parameters and has_season_sheets:
+            raise ValueError(
+                "Workbook contains both a parameters sheet and season sheets; "
+                "set league_params.source explicitly"
+            )
+        if has_parameters:
+            source = "parameters"
+        elif has_season_sheets:
+            source = "season_sheets"
+        else:
+            raise ValueError(
+                f"Workbook {workbook_path} has neither a parameters sheet "
+                "nor sheets named by season year"
+            )
+
+    if source == "parameters":
+        return ExcelLeagueHistLoader(
+            workbook_path=workbook_path,
+            sheet_name=parameters_sheet,
+        )
+    if source == "season_sheets":
+        return SeasonWorkbookLeagueHistLoader(
+            workbook_path=workbook_path,
+            season_weights=league_params.get("season_weights"),
+            lower_is_better=league_params.get("lower_is_better", ("ERA", "WHIP")),
+            category_divisors=_league_history_category_divisors(
+                cfg, league_params.get("category_divisors")
+            ),
+            expected_team_count=cfg.get("defaults", {}).get("num_teams"),
+        )
+    raise ValueError(
+        "league_params.source must be 'auto', 'parameters', or 'season_sheets'"
+    )
+
+
 def build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
     """Run categories with the same config for all downstream consumers."""
     with use_config(cfg):
@@ -25,8 +103,7 @@ def build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_ro
 def _build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_root, cfg):
     # Prepare loaders
     proj_loader = ExcelProjectionLoader(base_dir=repo_root, weeks=weeks)
-    league_loader = ExcelLeagueHistLoader(workbook_path=os.path.join(repo_root, cfg["league_params"]["workbook_path"]),
-                                          sheet_name=cfg["league_params"].get("parameters_sheet", "Parameters"))
+    league_loader = _create_league_history_loader(repo_root, cfg)
     
     # Load projection data
     hit_data = proj_loader.load(hitter_proj, "hitting")
@@ -34,9 +111,22 @@ def _build_and_run(hitter_proj, pitcher_proj, sb_included, ip_adj, weeks, repo_r
     
     params = SgpParams()
 
-    # Load league parameters (Parameters sheet -> mapping -> repl/std dicts)
+    # Load legacy parameters or calculate them from season sheets.
     league_loader.load()
     params.process_parameters_map(league_loader.data)
+    print(f"[LEAGUE PARAMETERS] Loader: {type(league_loader).__name__}")
+    season_weights = getattr(league_loader, "season_weights_used", None)
+    if isinstance(season_weights, dict):
+        print(
+            f"[LEAGUE PARAMETERS] Season weights: "
+            f"{season_weights}"
+        )
+    for category, replacement in params.replacement_levels.items():
+        std = params.cat_stds[category]
+        print(
+            f"[LEAGUE PARAMETERS] {category}: "
+            f"replacement={replacement:.10f}, sgp_std={std:.10f}"
+        )
 
     # Build team processors and calculators (pass replacement/stds to calculators)
     team_processor_hit = TeamProcessor(hit_data, params)

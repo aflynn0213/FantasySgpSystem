@@ -1,7 +1,7 @@
 # config.yml
 
 # Set to false on machines without GCS credentials to skip all uploads/downloads.
-use_gcs: true
+use_gcs: false
 write_database: false
 publication:
   season: null
@@ -29,8 +29,15 @@ hitter_position_counts:
 position_priority: ["C", "2B", "SS", "3B", "OF", "1B", "DH"]
 
 league_params:
-  workbook_path: "included/leaguehistory.xlsx"
+  # "auto" preserves legacy Parameters workbooks and calculates values from
+  # numeric-year season sheets. Use "parameters" or "season_sheets" to override.
+  source: auto
+  workbook_path: "included/leaguehistory_v2.xlsx"
   parameters_sheet: "Parameters"
+  # Optional year-to-weight map for season_sheets. Leave null to derive weights
+  # from the year-sheet count: fewer than 5 seasons use 1..N; otherwise the
+  # newest 5 use 5..1 and older seasons use 1.
+  season_weights: null
 
 categories:
   hitters:

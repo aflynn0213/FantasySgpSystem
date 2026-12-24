@@ -6,6 +6,57 @@ from openpyxl import Workbook
 
 from Sgp.loaders.ExcelLeagueHistLoader import ExcelLeagueHistLoader
 from Sgp.loaders.ExcelProjectionLoader import ExcelProjectionLoader
+from Sgp.loaders.SeasonWorkbookLeagueHistLoader import SeasonWorkbookLeagueHistLoader
+
+
+@pytest.mark.parametrize(
+    ("season_count", "expected_weights"),
+    [
+        (3, {2021: 1.0, 2022: 2.0, 2023: 3.0}),
+        (5, {2021: 1.0, 2022: 2.0, 2023: 3.0, 2024: 4.0, 2025: 5.0}),
+        (
+            6,
+            {
+                2021: 1.0,
+                2022: 1.0,
+                2023: 2.0,
+                2024: 3.0,
+                2025: 4.0,
+                2026: 5.0,
+            },
+        ),
+        (
+            8,
+            {
+                2021: 1.0,
+                2022: 1.0,
+                2023: 1.0,
+                2024: 1.0,
+                2025: 2.0,
+                2026: 3.0,
+                2027: 4.0,
+                2028: 5.0,
+            },
+        ),
+    ],
+)
+def test_season_workbook_weights_follow_number_of_year_sheets(
+    tmp_path: Path, season_count, expected_weights
+):
+    workbook = tmp_path / "seasons.xlsx"
+    wb = Workbook()
+    for offset in range(season_count):
+        sheet = wb.active if offset == 0 else wb.create_sheet()
+        sheet.title = str(2021 + offset)
+        sheet.append(["R"])
+        for value in (4, 3, 2, 1):
+            sheet.append([value])
+    wb.save(workbook)
+
+    loader = SeasonWorkbookLeagueHistLoader(workbook)
+    loader.load()
+
+    assert loader.season_weights_used == expected_weights
 
 
 def test_league_history_loader_converts_values_and_skips_blank_rows(tmp_path: Path):
@@ -29,6 +80,81 @@ def test_league_history_loader_rejects_unknown_sheet(tmp_path: Path):
 
     with pytest.raises(ValueError, match="Sheet Parameters not found"):
         ExcelLeagueHistLoader(workbook).load()
+
+
+def test_season_workbook_loader_sorts_categories_and_calculates_parameters(tmp_path: Path):
+    workbook = tmp_path / "seasons.xlsx"
+    wb = Workbook()
+    first = wb.active
+    first.title = "2024"
+    first.append(["R", "ERA", "K", "SVHD"])
+    first.append([100, 4.0, 100, 40])
+    first.append([300, 2.0, 300, 20])
+    first.append([200, 3.0, 200, 30])
+    first.append([400, 5.0, 400, 10])
+    second = wb.create_sheet("2025")
+    second.append(["R", "ERA", "K", "SVHD"])
+    second.append([200, 6.0, 200, 80])
+    second.append([600, 4.0, 600, 20])
+    second.append([100, 3.0, 100, 60])
+    second.append([400, 2.0, 400, 40])
+    wb.save(workbook)
+
+    loader = SeasonWorkbookLeagueHistLoader(
+        workbook,
+        season_weights={2024: 1, 2025: 2},
+        category_divisors={"R": 2, "SO": 2, "SV_HLD": 2},
+        expected_team_count=4,
+    )
+
+    params = loader.load()
+
+    assert params["R"] == pytest.approx((50 / 3, 500 / 3))
+    assert params["ERA"] == pytest.approx((5, -1))
+    assert params["SO"] == pytest.approx((50 / 3, 500 / 3))
+    assert params["SV_HLD"] == pytest.approx((25 / 3, 50 / 3))
+    assert loader.average_standings["R"] == pytest.approx(
+        [1600 / 3, 1100 / 3, 200, 100]
+    )
+    assert loader.average_standings["ERA"] == pytest.approx([2, 3, 4, 17 / 3])
+
+
+def test_season_workbook_loader_rejects_mismatched_season_categories(tmp_path: Path):
+    workbook = tmp_path / "seasons.xlsx"
+    wb = Workbook()
+    first = wb.active
+    first.title = "2024"
+    first.append(["R", "HR"])
+    first.append([10, 2])
+    first.append([8, 1])
+    first.append([6, 0])
+    first.append([4, 0])
+    second = wb.create_sheet("2025")
+    second.append(["R", "RBI"])
+    second.append([10, 2])
+    second.append([8, 1])
+    second.append([6, 0])
+    second.append([4, 0])
+    wb.save(workbook)
+
+    with pytest.raises(ValueError, match="different categories"):
+        SeasonWorkbookLeagueHistLoader(workbook).load()
+
+
+def test_season_workbook_loader_rejects_weights_not_matching_sheets(tmp_path: Path):
+    workbook = tmp_path / "seasons.xlsx"
+    wb = Workbook()
+    sheet = wb.active
+    sheet.title = "2024"
+    sheet.append(["R"])
+    sheet.append([10])
+    sheet.append([8])
+    sheet.append([6])
+    sheet.append([4])
+    wb.save(workbook)
+
+    with pytest.raises(ValueError, match="Season weights do not match"):
+        SeasonWorkbookLeagueHistLoader(workbook, season_weights={2023: 1}).load()
 
 
 def test_projection_loader_reads_preseason_workbooks_and_normalizes_ids(tmp_path: Path):
