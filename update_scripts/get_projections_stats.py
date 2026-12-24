@@ -292,6 +292,7 @@ def login_to_fangraphs(driver, username, password):
 
 def request_json(driver, page_url, api_url, params):
     """Reuse the authenticated browser session without persisting cookies."""
+    print(f"Fetching JSON request from: {page_url}")
     driver.get(page_url)
     with requests.Session() as session:
         for cookie in driver.get_cookies():
@@ -302,7 +303,17 @@ def request_json(driver, page_url, api_url, params):
         session.headers.update({"Accept": "application/json", "Referer": page_url,
                                 "User-Agent": driver.execute_script("return navigator.userAgent")})
         response = session.get(api_url, params=params, timeout=60)
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            status_code = response.status_code
+            if status_code == 403:
+                message = "FanGraphs/Cloudflare rejected the API request"
+            elif isinstance(status_code, int):
+                message = f"FanGraphs API returned HTTP {status_code}"
+            else:
+                raise
+            raise requests.HTTPError(message, response=response) from exc
         if "json" not in response.headers.get("Content-Type", "").lower():
             raise ValueError("FanGraphs API did not return JSON")
         return response.json()

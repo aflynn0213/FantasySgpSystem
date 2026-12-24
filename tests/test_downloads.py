@@ -362,6 +362,29 @@ def test_http_failures_use_original_browser_url(monkeypatch, tmp_path, cfg, mode
     publish.assert_called_once()
 
 
+@pytest.mark.parametrize(("status_code", "message"), [
+    (403, "FanGraphs/Cloudflare rejected the API request"),
+    (500, "FanGraphs API returned HTTP 500"),
+])
+def test_request_json_logs_page_url_and_reports_http_status(monkeypatch, capsys, status_code, message):
+    response = Mock(status_code=status_code, headers={"Content-Type": "application/json"})
+    response.raise_for_status.side_effect = requests.HTTPError()
+    session = Mock()
+    session.get.return_value = response
+    context = Mock()
+    context.__enter__ = Mock(return_value=session)
+    context.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr(download.requests, "Session", Mock(return_value=context))
+    driver = Mock()
+    driver.get_cookies.return_value = []
+    driver.execute_script.return_value = "test-agent"
+
+    with pytest.raises(requests.HTTPError, match=message):
+        download.request_json(driver, "https://www.fangraphs.com/projections", "https://api.example/data", {})
+
+    assert "Fetching JSON request from: https://www.fangraphs.com/projections" in capsys.readouterr().out
+
+
 def test_csv_export_ignores_old_files_and_waits_for_completion(monkeypatch, tmp_path):
     from selenium.webdriver.support import ui
     (tmp_path / "old.csv").write_text("Name,PlayerId\nWrong,9\n")
