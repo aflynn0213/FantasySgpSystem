@@ -8,6 +8,19 @@ publication:
   projection_system: null
   period: null
 
+# Actual stats and the current projection release can belong to different seasons.
+downloads:
+  stats_season: 2026
+  projection_season: 2027
+  stats_min_pa: 100
+  stats_min_ip: 40
+  projection_systems:
+    hitting: {oopsy: oopsy}  # Output filename suffix: FanGraphs system slug
+    pitching: {oopsy: oopsy}
+  ros_systems:
+    hitting: {batx: rthebatx}
+    pitching: {oopsy: roopsydc}
+
 defaults:
   weeks_in_season:  26
   num_teams:        12
@@ -96,7 +109,7 @@ export:
   separate_files: false
 
 # FanGraphs Auction Calculator settings.
-# These drive the URL built dynamically in refresh_excel_projections.py.
+# These drive the URL built dynamically in refresh_projections.py.
 auction_calculator:
   dollars: 260               # Total auction budget per team
   hitter_pitcher_split: 65   # % of budget allocated to hitters
