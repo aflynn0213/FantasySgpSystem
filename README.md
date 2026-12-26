@@ -406,6 +406,13 @@ the captured defaults (`dc=0`, `adp=1000`, `adptf=30`, `aav=avg_salary`,
 `tiersd=0.15`). Mode-specific position-eligibility thresholds are not implemented.
 Existing output filenames and publication paths remain loader-compatible.
 
+Both API and CSV results pass the same dataset validator before replacing a
+workbook or publishing. Invalid API data triggers CSV fallback; invalid fallback
+data raises an error, preserves the previous workbook, and skips publication.
+The validator checks player identities, required stats/auction columns, and
+duplicate IDs for stats and auction datasets. Actual-stat CSVs may omit `Season`;
+when present, it must match the requested year.
+
 Set `FANGRAPHS_USERNAME` and `FANGRAPHS_PASSWORD` in the environment or repository
 `.env`. Imports, `--help`, and `--dry-run` do not start Chrome. Downloads use an
 isolated temporary directory, and the browser closes even on failure. File paths

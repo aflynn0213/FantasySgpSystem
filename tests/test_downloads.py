@@ -76,7 +76,7 @@ def test_rejects_invalid_api_data(payload):
 @pytest.mark.parametrize("group", ["preseason", "eoy"])
 def test_api_fallback_and_publication(monkeypatch, tmp_path, cfg, api_fails, group):
     item = download.build_datasets(cfg, group)[0]
-    frame = pd.DataFrame({"Name": ["Player"], "PlayerId": ["1"]})
+    frame = valid_frame(item)
     api = Mock(return_value=frame, side_effect=requests.HTTPError() if api_fails else None)
     csv = Mock(return_value=frame)
     publish = Mock()
@@ -193,12 +193,14 @@ def test_stats_rejects_partial_or_inconsistent_pages(monkeypatch, second):
         download.stats_frame(Mock(), download.build_stats_url("bat", 2026, 100), page_size=1)
 
 
-def test_stats_rejects_missing_scoring_columns(monkeypatch):
+def test_stats_rejects_missing_scoring_columns(monkeypatch, cfg):
     row = stats_row(1)
     del row["SH"]
     monkeypatch.setattr(download, "request_json", Mock(return_value={"data": [row], "totalCount": 1}))
     with pytest.raises(ValueError, match="SH"):
-        download.stats_frame(Mock(), download.build_stats_url("bat", 2026, 100))
+        download.validate_dataset(
+            download.stats_frame(Mock(), download.build_stats_url("bat", 2026, 100)),
+            download.build_datasets(cfg, "eoy")[0])
 
 
 @pytest.mark.parametrize("mode", ["preseason", "inseason", "eoy"])
@@ -246,7 +248,7 @@ def test_auction_api_and_fallback(monkeypatch, tmp_path, cfg, mode, role, failur
 
 def test_auction_publication_failure_does_not_trigger_fallback(monkeypatch, tmp_path, cfg):
     item = next(item for item in download.build_datasets(cfg, "preseason") if item.kind == "auction")
-    monkeypatch.setattr(download, "auction_frame", Mock(return_value=pd.DataFrame({"Name": ["Player"], "PlayerId": ["1"]})))
+    monkeypatch.setattr(download, "auction_frame", Mock(return_value=valid_frame(item)))
     csv = Mock()
     monkeypatch.setattr(download, "csv_frame", csv)
     monkeypatch.setattr(download, "publish_dataset", Mock(side_effect=RuntimeError("publish failed")))
@@ -260,7 +262,9 @@ def test_auction_publication_failure_does_not_trigger_fallback(monkeypatch, tmp_
 def test_auction_rejects_invalid_payload(monkeypatch, cfg, rows):
     monkeypatch.setattr(download, "request_json", Mock(return_value={"data": rows}))
     with pytest.raises(ValueError):
-        download.auction_frame(Mock(), download.build_auction_url("oopsy", "bat", cfg))
+        download.validate_dataset(
+            download.auction_frame(Mock(), download.build_auction_url("oopsy", "bat", cfg)),
+            next(item for item in download.build_datasets(cfg, "preseason") if item.kind == "auction"))
 
 
 @pytest.mark.parametrize("mode,count", [("preseason", 4), ("inseason", 6), ("eoy", 4)])
@@ -348,7 +352,9 @@ def test_http_failures_use_original_browser_url(monkeypatch, tmp_path, cfg, mode
     driver = Mock()
     driver.get_cookies.return_value = []
     driver.execute_script.return_value = "test-agent"
-    csv = Mock(return_value=pd.DataFrame({"Name": ["Fallback"], "PlayerId": ["1"]}))
+    fallback = valid_frame(item)
+    fallback["Name"] = "Fallback"
+    csv = Mock(return_value=fallback)
     monkeypatch.setattr(download, "csv_frame", csv)
     publish = Mock()
     monkeypatch.setattr(download, "publish_dataset", publish)
@@ -416,3 +422,68 @@ def test_csv_timeout_does_not_reuse_old_export(monkeypatch, tmp_path):
     monkeypatch.setattr(download.time, "sleep", Mock())
     with pytest.raises(TimeoutError, match="No new completed"):
         download.csv_frame(driver, "https://www.fangraphs.com/projections?type=oopsy&stats=bat", tmp_path)
+
+
+# Representative valid exports, independent of the validator's implementation.
+def valid_frame(item):
+    row = {"Name": "Player", "PlayerId": "001"}
+    if item.kind == "auction":
+        row.update(POS="OF" if "hitting" in item.path else "SP", PA=100, IP=50)
+    elif item.kind == "stats":
+        row.update(PA=100, AB=90, SH=0, R=10, HR=2, RBI=8, SB=1, OBP=.3, SLG=.4,
+                   GS=10, IP=50, QS=3, SV=0, HLD=0, SO=40, BB=10, ER=20, H=45, TBF=200)
+    return pd.DataFrame([row])
+
+
+@pytest.mark.parametrize("kind,role", [(kind, role) for kind in ("auction", "stats", "projection") for role in ("hitting", "pitching")])
+@pytest.mark.parametrize("invalid_csv", [False, True])
+def test_shared_validation_controls_fallback_and_preserves_workbook(monkeypatch, tmp_path, cfg, kind, role, invalid_csv):
+    mode = "eoy" if kind == "stats" else "preseason"
+    item = next(item for item in download.build_datasets(cfg, mode) if item.kind == kind and role in item.path)
+    valid = valid_frame(item)
+    column = "POS" if kind == "auction" else ("PA" if role == "hitting" else "IP") if kind == "stats" else "PlayerId"
+    invalid = valid.drop(columns=[column])
+    monkeypatch.setattr(download, {"auction": "auction_frame", "stats": "stats_frame", "projection": "projection_frame"}[kind], Mock(return_value=invalid))
+    csv = Mock(return_value=invalid if invalid_csv else valid)
+    monkeypatch.setattr(download, "csv_frame", csv)
+    publish = Mock()
+    monkeypatch.setattr(download, "publish_dataset", publish)
+    path = tmp_path / item.path
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"previous workbook")
+    driver = Mock()
+    if invalid_csv:
+        with pytest.raises(ValueError, match=column):
+            download.download_dataset(driver, item, tmp_path, tmp_path)
+        assert path.read_bytes() == b"previous workbook"
+        assert not path.with_suffix(".tmp.xlsx").exists()
+        publish.assert_not_called()
+    else:
+        download.download_dataset(driver, item, tmp_path, tmp_path)
+        assert pd.read_excel(path).iloc[0]["Name"] == "Player"
+        publish.assert_called_once()
+    csv.assert_called_once_with(driver, item.url, tmp_path)
+
+
+@pytest.mark.parametrize("problem", ["empty", "blank_id", "null_name", "duplicate", "wrong_season"])
+def test_invalid_stats_csv_is_not_published(monkeypatch, tmp_path, cfg, problem):
+    item = download.build_datasets(cfg, "eoy")[0]
+    frame = valid_frame(item)
+    if problem == "empty":
+        frame = frame.iloc[:0]
+    elif problem == "blank_id":
+        frame["PlayerId"] = " "
+    elif problem == "null_name":
+        frame["Name"] = None
+    elif problem == "duplicate":
+        frame = pd.concat([frame, frame], ignore_index=True)
+    else:
+        frame["Season"] = 2025
+    monkeypatch.setattr(download, "stats_frame", Mock(side_effect=requests.HTTPError()))
+    monkeypatch.setattr(download, "csv_frame", Mock(return_value=frame))
+    publish = Mock()
+    monkeypatch.setattr(download, "publish_dataset", publish)
+    with pytest.raises(ValueError):
+        download.download_dataset(Mock(), item, tmp_path, tmp_path)
+    assert not (tmp_path / item.path).exists()
+    publish.assert_not_called()

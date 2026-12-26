@@ -354,7 +354,7 @@ def projection_frame(driver, url):
 
 
 def auction_frame(driver, url):
-    """Reuse the league query for the auction API and validate loader inputs."""
+    """Reuse the league query for the auction API and normalize its rows."""
     params = {key: values[0] for key, values in parse_qs(
         urlsplit(url).query, keep_blank_values=True).items()}
     params.pop("view", None)  # Browser display option, absent from captured API calls.
@@ -362,14 +362,7 @@ def auction_frame(driver, url):
         raise ValueError("Auction URL requires a projection system and bat/pit type")
     payload = request_json(driver, url,
         "https://www.fangraphs.com/api/fantasy/auction-calculator/data", params)
-    frame = normalize_rows(payload)
-    required = {"POS", "PA" if params["type"] == "bat" else "IP"}
-    missing = required - set(frame.columns)
-    if missing:
-        raise ValueError(f"Auction API is missing required columns: {sorted(missing)}")
-    if frame["PlayerId"].duplicated().any():
-        raise ValueError("Auction API returned duplicate player IDs")
-    return frame
+    return normalize_rows(payload)
 
 
 def stats_frame(driver, url, page_size=500):
@@ -404,13 +397,7 @@ def stats_frame(driver, url, page_size=500):
         if len(seen) > total:
             raise ValueError("Stats API row count exceeds totalCount")
         if len(seen) == total:
-            result = pd.concat(frames, ignore_index=True)
-            required = {"PA", "AB", "SH", "R", "HR", "RBI", "SB", "OBP", "SLG"} if params["stats"] == "bat" else {
-                "GS", "IP", "QS", "SV", "HLD", "SO", "BB", "ER", "H", "TBF"}
-            missing = required - set(result.columns)
-            if missing:
-                raise ValueError(f"Stats API is missing required statistics: {sorted(missing)}")
-            return result
+            return pd.concat(frames, ignore_index=True)
     raise ValueError("Stats API pagination exceeded its safety limit")
 
 
@@ -436,13 +423,49 @@ def csv_frame(driver, url, download_folder, timeout=90):
     raise TimeoutError("No new completed FanGraphs CSV download")
 
 
+def validate_dataset(frame, dataset):
+    """Apply the same dataset contract to normalized API and CSV results.
+
+    API pagination checks remain in stats_frame. CSV exports may omit Season;
+    when present, it must match the requested actual-stat season.
+    """
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError(f"{dataset.path}: no player rows")
+    query = parse_qs(urlsplit(dataset.url).query)
+    role = query.get("type" if dataset.kind == "auction" else "stats", [None])[0]
+    if role not in {"bat", "pit"}:
+        raise ValueError(f"{dataset.path}: missing bat/pit role")
+    required = {"Name", "PlayerId"}
+    if dataset.kind == "auction":
+        required |= {"POS", "PA" if role == "bat" else "IP"}
+    elif dataset.kind == "stats":
+        required |= {"PA", "AB", "SH", "R", "HR", "RBI", "SB", "OBP", "SLG"} if role == "bat" else {
+            "GS", "IP", "QS", "SV", "HLD", "SO", "BB", "ER", "H", "TBF"}
+    elif dataset.kind != "projection":
+        raise ValueError(f"Unknown dataset kind: {dataset.kind}")
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError(f"{dataset.path}: missing required columns: {sorted(missing)}")
+    for column in ("Name", "PlayerId"):
+        if frame[column].isna().any() or frame[column].astype(str).str.strip().eq("").any():
+            raise ValueError(f"{dataset.path}: missing {column} values")
+    if dataset.kind in {"auction", "stats"} and frame["PlayerId"].astype(str).duplicated().any():
+        raise ValueError(f"{dataset.path}: duplicate player IDs")
+    if dataset.kind == "stats" and "Season" in frame:
+        if not pd.to_numeric(frame["Season"], errors="coerce").eq(dataset.season).all():
+            raise ValueError(f"{dataset.path}: unexpected season")
+
+
 def download_dataset(driver, dataset, root, download_folder):
     fetch = {"projection": projection_frame, "stats": stats_frame, "auction": auction_frame}[dataset.kind]
     try:
         frame = fetch(driver, dataset.url)
+        validate_dataset(frame, dataset)
     except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
         print(f"[WARN] {dataset.kind} API unavailable ({type(exc).__name__}); falling back to CSV")
         frame = csv_frame(driver, dataset.url, download_folder)
+        # Deliberately outside the API try block: invalid fallback data is fatal.
+        validate_dataset(frame, dataset)
     path = root / dataset.path
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp.xlsx")
