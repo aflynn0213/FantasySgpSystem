@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 echo "Running in-season job..."
 python update_scripts/get_projections_stats.py --mode inseason
