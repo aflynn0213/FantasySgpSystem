@@ -290,33 +290,27 @@ def login_to_fangraphs(driver, username, password):
     wait.until(lambda browser: "wp-login.php" not in browser.current_url or browser.find_elements(By.LINK_TEXT, "Log Out"))
 
 
-def request_json(driver, page_url, api_url, params):
-    """Reuse the authenticated browser session without persisting cookies."""
-    print(f"Fetching JSON request from: {page_url}")
-    driver.get(page_url)
-    with requests.Session() as session:
-        for cookie in driver.get_cookies():
-            options = {"path": cookie.get("path", "/")}
-            if cookie.get("domain"):
-                options["domain"] = cookie["domain"]
-            session.cookies.set(cookie["name"], cookie["value"], **options)
-        session.headers.update({"Accept": "application/json", "Referer": page_url,
-                                "User-Agent": driver.execute_script("return navigator.userAgent")})
-        response = session.get(api_url, params=params, timeout=60)
-        try:
-            response.raise_for_status()
-        except requests.HTTPError as exc:
-            status_code = response.status_code
-            if status_code == 403:
-                message = "FanGraphs/Cloudflare rejected the API request"
-            elif isinstance(status_code, int):
-                message = f"FanGraphs API returned HTTP {status_code}"
-            else:
-                raise
-            raise requests.HTTPError(message, response=response) from exc
-        if "json" not in response.headers.get("Content-Type", "").lower():
-            raise ValueError("FanGraphs API did not return JSON")
-        return response.json()
+def request_json(page_url, api_url, params):
+    """Request API data directly, without opening the corresponding browser page."""
+    print(f"Fetching JSON request from: {api_url}")
+    response = requests.get(api_url, params=params, headers={
+        "Accept": "application/json",
+        "Referer": page_url,
+    }, timeout=60)
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        status_code = response.status_code
+        if status_code == 403:
+            message = "FanGraphs/Cloudflare rejected the API request"
+        elif isinstance(status_code, int):
+            message = f"FanGraphs API returned HTTP {status_code}"
+        else:
+            raise
+        raise requests.HTTPError(message, response=response) from exc
+    if "json" not in response.headers.get("Content-Type", "").lower():
+        raise ValueError("FanGraphs API did not return JSON")
+    return response.json()
 
 
 def normalize_rows(payload):
@@ -344,27 +338,27 @@ def normalize_rows(payload):
     return frame
 
 
-def projection_frame(driver, url):
+def projection_frame(url):
     query = parse_qs(urlsplit(url).query)
     params = {key: query.get(key, [default])[0] for key, default in
               (("type", ""), ("stats", ""), ("pos", "all"), ("team", 0), ("players", 0), ("lg", "all"))}
     params["download"] = 1
-    return normalize_rows(request_json(driver, url, "https://www.fangraphs.com/api/projections", params))
+    return normalize_rows(request_json(url, "https://www.fangraphs.com/api/projections", params))
 
 
-def auction_frame(driver, url):
+def auction_frame(url):
     """Reuse the league query for the auction API and normalize its rows."""
     params = {key: values[0] for key, values in parse_qs(
         urlsplit(url).query, keep_blank_values=True).items()}
     params.pop("view", None)  # Browser display option, absent from captured API calls.
     if params.get("type") not in {"bat", "pit"} or not params.get("proj"):
         raise ValueError("Auction URL requires a projection system and bat/pit type")
-    payload = request_json(driver, url,
+    payload = request_json(url,
         "https://www.fangraphs.com/api/fantasy/auction-calculator/data", params)
     return normalize_rows(payload)
 
 
-def stats_frame(driver, url, page_size=500):
+def stats_frame(url, page_size=500):
     """Fetch the complete leaderboard; reject incomplete pagination."""
     query = parse_qs(urlsplit(url).query, keep_blank_values=True)
     params = {key: values[0] for key, values in query.items()}
@@ -376,7 +370,7 @@ def stats_frame(driver, url, page_size=500):
     received = 0
     for page in range(1, 1001):
         params["pagenum"] = page
-        payload = request_json(driver, url, "https://www.fangraphs.com/api/leaders/major-league/data", params)
+        payload = request_json(url, "https://www.fangraphs.com/api/leaders/major-league/data", params)
         if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
             raise ValueError("Unexpected stats API response structure")
         count = payload.get("totalCount")
@@ -443,15 +437,15 @@ def validate_dataset(frame, dataset):
     return frame
 
 
-def download_dataset(driver, dataset, root, download_folder):
+def download_dataset(dataset, root, download_folder, get_driver):
     fetch = {"projection": projection_frame, "stats": stats_frame, "auction": auction_frame}[dataset.kind]
     try:
-        frame = fetch(driver, dataset.url)
+        frame = fetch(dataset.url)
         validate_dataset(frame, dataset)
     except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
         print(f"[WARN] {dataset.kind} API unavailable ({type(exc).__name__}); falling back to CSV")
-        frame = csv_frame(driver, dataset.url, download_folder)
-        # Deliberately outside the API try block: invalid fallback data is fatal.
+        frame = csv_frame(get_driver(), dataset.url, download_folder)
+        # Invalid fallback data is fatal.
         validate_dataset(frame, dataset)
     path = root / dataset.path
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -485,21 +479,27 @@ def main(argv=None):
             print(f"{dataset.path} (season={dataset.season})\n  {dataset.url}")
         return
 
-    from dotenv import load_dotenv
-    load_dotenv(root / ".env")
-    username, password = os.getenv("FANGRAPHS_USERNAME"), os.getenv("FANGRAPHS_PASSWORD")
-    if not username or not password:
-        raise ValueError("Set FANGRAPHS_USERNAME and FANGRAPHS_PASSWORD in the environment or .env")
     with use_config(cfg), TemporaryDirectory(prefix="fangraphs-") as directory:
         download_folder = Path(directory).resolve()
-        driver = create_driver(download_folder)
+        driver = None
+
+        def get_driver():
+            nonlocal driver
+            if driver is None:
+                username, password = os.getenv("FANGRAPHS_USERNAME"), os.getenv("FANGRAPHS_PASSWORD")
+                if not username or not password:
+                    raise ValueError("Set FANGRAPHS_USERNAME and FANGRAPHS_PASSWORD in the environment or .env")
+                driver = create_driver(download_folder)
+                login_to_fangraphs(driver, username, password)
+            return driver
+
         try:
-            login_to_fangraphs(driver, username, password)
             for dataset in datasets:
                 print(f"Downloading {dataset.path}")
-                download_dataset(driver, dataset, root, download_folder)
+                download_dataset(dataset, root, download_folder, get_driver)
         finally:
-            driver.quit()
+            if driver is not None:
+                driver.quit()
 
 
 if __name__ == "__main__":

@@ -83,7 +83,7 @@ def test_api_fallback_and_publication(monkeypatch, tmp_path, cfg, api_fails, gro
     monkeypatch.setattr(download, "projection_frame" if group == "preseason" else "stats_frame", api)
     monkeypatch.setattr(download, "csv_frame", csv)
     monkeypatch.setattr(download, "publish_dataset", publish)
-    download.download_dataset(Mock(), item, tmp_path, tmp_path)
+    download.download_dataset(item, tmp_path, tmp_path, Mock())
     assert csv.call_count == int(api_fails)
     assert (tmp_path / item.path).exists()
     publish.assert_called_once_with(str(tmp_path / item.path), item.path,
@@ -97,7 +97,7 @@ def test_publication_failure_does_not_repeat_download(monkeypatch, tmp_path, cfg
     monkeypatch.setattr(download, "csv_frame", csv)
     monkeypatch.setattr(download, "publish_dataset", Mock(side_effect=RuntimeError("publish failed")))
     with pytest.raises(RuntimeError, match="publish failed"):
-        download.download_dataset(Mock(), download.build_datasets(cfg, "preseason")[0], tmp_path, tmp_path)
+        download.download_dataset(download.build_datasets(cfg, "preseason")[0], tmp_path, tmp_path, Mock())
     csv.assert_not_called()
     api.assert_called_once()
 
@@ -112,12 +112,29 @@ def test_failed_download_preserves_existing_workbook(monkeypatch, tmp_path, cfg)
     publish = Mock()
     monkeypatch.setattr(download, "publish_dataset", publish)
     with pytest.raises(TimeoutError):
-        download.download_dataset(Mock(), item, tmp_path, tmp_path)
+        download.download_dataset(item, tmp_path, tmp_path, Mock())
     assert target.read_bytes() == b"previous workbook"
     publish.assert_not_called()
 
 
-def test_main_quits_browser_and_restores_config_on_failure(monkeypatch, cfg):
+def test_main_does_not_create_browser_when_api_path_succeeds(monkeypatch, cfg):
+    previous = {"use_gcs": True}
+    monkeypatch.setattr(common_utils, "_config_cache", previous)
+    monkeypatch.setattr(download, "load_config", lambda path: cfg)
+    create_driver = Mock()
+    login = Mock()
+    monkeypatch.setattr(download, "create_driver", create_driver)
+    monkeypatch.setattr(download, "login_to_fangraphs", login)
+    monkeypatch.setattr(download, "download_dataset", Mock())
+
+    download.main(["--mode", "eoy"])
+
+    create_driver.assert_not_called()
+    login.assert_not_called()
+    assert common_utils.load_config() is previous
+
+
+def test_main_quits_browser_and_restores_config_after_csv_fallback(monkeypatch, cfg):
     driver = Mock()
     previous = {"use_gcs": True}
     monkeypatch.setattr(common_utils, "_config_cache", previous)
@@ -127,8 +144,9 @@ def test_main_quits_browser_and_restores_config_on_failure(monkeypatch, cfg):
     monkeypatch.setattr(download, "create_driver", Mock(return_value=driver))
     monkeypatch.setattr(download, "login_to_fangraphs", Mock())
 
-    def fail(*args):
+    def fail(dataset, root, download_folder, get_driver):
         assert common_utils.load_config() is cfg
+        assert get_driver() is driver
         raise RuntimeError("download failed")
 
     monkeypatch.setattr(download, "download_dataset", fail)
@@ -165,14 +183,14 @@ def stats_row(player_id, stat="bat", season=2026):
 def test_stats_pagination_and_names(monkeypatch, stat, minimum):
     calls = []
 
-    def request(driver, page_url, api_url, params):
+    def request(page_url, api_url, params):
         calls.append(dict(params))
         page = params["pagenum"]
         rows = [stats_row(1, stat), stats_row(2, stat)] if page == 1 else [stats_row(3, stat)]
         return {"data": rows, "totalCount": 3}
 
     monkeypatch.setattr(download, "request_json", request)
-    frame = download.stats_frame(Mock(), download.build_stats_url(stat, 2026, minimum), page_size=2)
+    frame = download.stats_frame(download.build_stats_url(stat, 2026, minimum), page_size=2)
     assert frame["PlayerId"].tolist() == ["1", "2", "3"]
     assert frame["Name"].tolist() == ["Plain Name"] * 3
     assert frame["Team"].tolist() == ["SEA"] * 3
@@ -188,7 +206,7 @@ def test_stats_rejects_partial_or_inconsistent_pages(monkeypatch, second):
     monkeypatch.setattr(download, "request_json", Mock(side_effect=[
         {"data": [stats_row(1)], "totalCount": 2}, second]))
     with pytest.raises(ValueError):
-        download.stats_frame(Mock(), download.build_stats_url("bat", 2026, 100), page_size=1)
+        download.stats_frame(download.build_stats_url("bat", 2026, 100), page_size=1)
 
 
 def test_stats_rejects_missing_scoring_columns(monkeypatch, cfg):
@@ -197,7 +215,7 @@ def test_stats_rejects_missing_scoring_columns(monkeypatch, cfg):
     monkeypatch.setattr(download, "request_json", Mock(return_value={"data": [row], "totalCount": 1}))
     with pytest.raises(ValueError, match="SH"):
         download.validate_dataset(
-            download.stats_frame(Mock(), download.build_stats_url("bat", 2026, 100)),
+            download.stats_frame(download.build_stats_url("bat", 2026, 100)),
             download.build_datasets(cfg, "eoy")[0])
 
 
@@ -219,17 +237,18 @@ def test_auction_api_and_fallback(monkeypatch, tmp_path, cfg, mode, role, failur
     publish = Mock()
     monkeypatch.setattr(download, "publish_dataset", publish)
     driver = Mock()
-    download.download_dataset(driver, item, tmp_path, tmp_path)
+    get_driver = Mock(return_value=driver)
+    download.download_dataset(item, tmp_path, tmp_path, get_driver)
     if failure is not None:
         csv.assert_called_once_with(driver, item.url, tmp_path)
         assert urlsplit(item.url).path == "/fantasy-tools/auction-calculator"
     else:
         csv.assert_not_called()
-    params = request.call_args.args[3]
+    params = request.call_args.args[2]
     query = {k:v[0] for k,v in parse_qs(urlsplit(item.url).query, keep_blank_values=True).items()}
     query.pop("view")
     assert params == query
-    assert request.call_args.args[2] == "https://www.fangraphs.com/api/fantasy/auction-calculator/data"
+    assert request.call_args.args[1] == "https://www.fangraphs.com/api/fantasy/auction-calculator/data"
     assert params["possrc"] == "games"
     assert params["dc"] == "0"
     assert params["adp"] == "1000"
@@ -251,7 +270,7 @@ def test_auction_publication_failure_does_not_trigger_fallback(monkeypatch, tmp_
     monkeypatch.setattr(download, "csv_frame", csv)
     monkeypatch.setattr(download, "publish_dataset", Mock(side_effect=RuntimeError("publish failed")))
     with pytest.raises(RuntimeError, match="publish failed"):
-        download.download_dataset(Mock(), item, tmp_path, tmp_path)
+        download.download_dataset(item, tmp_path, tmp_path, Mock())
     csv.assert_not_called()
 
 
@@ -260,7 +279,7 @@ def test_auction_rejects_invalid_payload(monkeypatch, cfg, rows):
     monkeypatch.setattr(download, "request_json", Mock(return_value={"data": rows}))
     with pytest.raises(ValueError):
         download.validate_dataset(
-            download.auction_frame(Mock(), download.build_auction_url("oopsy", "bat", cfg)),
+            download.auction_frame(download.build_auction_url("oopsy", "bat", cfg)),
             next(item for item in download.build_datasets(cfg, "preseason") if item.kind == "auction"))
 
 
@@ -329,7 +348,7 @@ def test_compatibility_entry_points_select_modes(monkeypatch, module, mode):
 
 @pytest.mark.parametrize("mode,kind", [("preseason", "projection"), ("inseason", "projection"), ("eoy", "stats"), ("preseason", "auction")])
 @pytest.mark.parametrize("failure", ["http", "timeout", "html", "invalid_json"])
-def test_http_failures_use_original_browser_url(monkeypatch, tmp_path, cfg, mode, kind, failure):
+def test_http_failures_use_csv_fallback_only_after_direct_api_request(monkeypatch, tmp_path, cfg, mode, kind, failure):
     item = next(item for item in download.build_datasets(cfg, mode, stats_season=2027) if item.kind == kind)
     response = Mock(headers={"Content-Type": "application/json"})
     if failure == "http":
@@ -338,17 +357,11 @@ def test_http_failures_use_original_browser_url(monkeypatch, tmp_path, cfg, mode
         response.headers["Content-Type"] = "text/html"
     elif failure == "invalid_json":
         response.json.side_effect = requests.exceptions.JSONDecodeError("invalid", "<html>", 0)
-    session = Mock()
-    session.get.return_value = response
+    get = Mock(return_value=response)
     if failure == "timeout":
-        session.get.side_effect = requests.Timeout()
-    context = Mock()
-    context.__enter__ = Mock(return_value=session)
-    context.__exit__ = Mock(return_value=False)
-    monkeypatch.setattr(download.requests, "Session", Mock(return_value=context))
+        get.side_effect = requests.Timeout()
+    monkeypatch.setattr(download.requests, "get", get)
     driver = Mock()
-    driver.get_cookies.return_value = []
-    driver.execute_script.return_value = "test-agent"
     fallback = valid_frame(item)
     fallback["Name"] = "Fallback"
     csv = Mock(return_value=fallback)
@@ -356,9 +369,12 @@ def test_http_failures_use_original_browser_url(monkeypatch, tmp_path, cfg, mode
     publish = Mock()
     monkeypatch.setattr(download, "publish_dataset", publish)
 
-    download.download_dataset(driver, item, tmp_path, tmp_path)
+    get_driver = Mock(return_value=driver)
+    download.download_dataset(item, tmp_path, tmp_path, get_driver)
 
-    driver.get.assert_called_once_with(item.url)
+    get_driver.assert_called_once_with()
+    driver.get.assert_not_called()
+    assert get.call_args.kwargs["headers"]["Referer"] == item.url
     csv.assert_called_once_with(driver, item.url, tmp_path)
     assert not urlsplit(item.url).path.startswith("/api/")
     assert pd.read_excel(tmp_path / item.path).iloc[0]["Name"] == "Fallback"
@@ -369,23 +385,18 @@ def test_http_failures_use_original_browser_url(monkeypatch, tmp_path, cfg, mode
     (403, "FanGraphs/Cloudflare rejected the API request"),
     (500, "FanGraphs API returned HTTP 500"),
 ])
-def test_request_json_logs_page_url_and_reports_http_status(monkeypatch, capsys, status_code, message):
+def test_request_json_uses_direct_request_and_reports_http_status(monkeypatch, capsys, status_code, message):
     response = Mock(status_code=status_code, headers={"Content-Type": "application/json"})
     response.raise_for_status.side_effect = requests.HTTPError()
-    session = Mock()
-    session.get.return_value = response
-    context = Mock()
-    context.__enter__ = Mock(return_value=session)
-    context.__exit__ = Mock(return_value=False)
-    monkeypatch.setattr(download.requests, "Session", Mock(return_value=context))
-    driver = Mock()
-    driver.get_cookies.return_value = []
-    driver.execute_script.return_value = "test-agent"
+    get = Mock(return_value=response)
+    monkeypatch.setattr(download.requests, "get", get)
 
     with pytest.raises(requests.HTTPError, match=message):
-        download.request_json(driver, "https://www.fangraphs.com/projections", "https://api.example/data", {})
+        download.request_json("https://www.fangraphs.com/projections", "https://api.example/data", {})
 
-    assert "Fetching JSON request from: https://www.fangraphs.com/projections" in capsys.readouterr().out
+    get.assert_called_once()
+    assert get.call_args.args[0] == "https://api.example/data"
+    assert "Fetching JSON request from: https://api.example/data" in capsys.readouterr().out
 
 
 def test_csv_export_ignores_old_files_and_waits_for_completion(monkeypatch, tmp_path):
@@ -451,12 +462,12 @@ def test_shared_validation_controls_fallback_and_preserves_workbook(monkeypatch,
     driver = Mock()
     if invalid_csv:
         with pytest.raises(ValueError, match=column):
-            download.download_dataset(driver, item, tmp_path, tmp_path)
+            download.download_dataset(item, tmp_path, tmp_path, lambda: driver)
         assert path.read_bytes() == b"previous workbook"
         assert not path.with_suffix(".tmp.xlsx").exists()
         publish.assert_not_called()
     else:
-        download.download_dataset(driver, item, tmp_path, tmp_path)
+        download.download_dataset(item, tmp_path, tmp_path, lambda: driver)
         assert pd.read_excel(path).iloc[0]["Name"] == "Player"
         publish.assert_called_once()
     csv.assert_called_once_with(driver, item.url, tmp_path)
@@ -482,7 +493,7 @@ def test_download_preserves_rows_with_missing_values(monkeypatch, tmp_path, cfg,
     monkeypatch.setattr(download, "csv_frame", csv)
     publish = Mock()
     monkeypatch.setattr(download, "publish_dataset", publish)
-    download.download_dataset(Mock(), item, tmp_path, tmp_path)
+    download.download_dataset(item, tmp_path, tmp_path, Mock())
     saved = pd.read_excel(tmp_path / item.path, dtype={"PlayerId": str})
     assert len(saved) == 5
     pd.testing.assert_frame_equal(saved.isna(), dirty.isna())
@@ -520,7 +531,7 @@ def test_stats_pagination_preserves_missing_values(monkeypatch, cfg):
     ])
     monkeypatch.setattr(download, "request_json", request)
     item = download.build_datasets(cfg, "eoy")[0]
-    frame = download.stats_frame(Mock(), item.url, page_size=2)
+    frame = download.stats_frame(item.url, page_size=2)
     cleaned = download.validate_dataset(frame, item)
     assert request.call_count == 2
     assert cleaned is frame
@@ -542,7 +553,7 @@ def test_empty_fallback_preserves_previous_workbook(monkeypatch, tmp_path, cfg):
     publish = Mock()
     monkeypatch.setattr(download, "publish_dataset", publish)
     with pytest.raises(ValueError, match="no player rows"):
-        download.download_dataset(Mock(), item, tmp_path, tmp_path)
+        download.download_dataset(item, tmp_path, tmp_path, Mock())
     csv.assert_called_once()
     assert path.read_bytes() == b"previous workbook"
     assert not path.with_suffix(".tmp.xlsx").exists()
@@ -567,7 +578,7 @@ def test_stats_pagination_preserves_duplicate_ids_and_season_values(monkeypatch,
     ])
     monkeypatch.setattr(download, "request_json", request)
     item = download.build_datasets(cfg, "eoy")[0]
-    frame = download.stats_frame(Mock(), item.url, page_size=1)
+    frame = download.stats_frame(item.url, page_size=1)
     assert download.validate_dataset(frame, item) is frame
     assert frame["PlayerId"].tolist() == ["1", "1"]
     assert frame["Season"].tolist() == [2026, 2025]

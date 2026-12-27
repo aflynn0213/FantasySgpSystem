@@ -396,8 +396,9 @@ Auction URLs use configured league teams, roster, categories, and budget.
 `stats_min_pa` and `stats_min_ip` retain thresholds of 100 and 40; set them to 0
 for all players.
 
-Actual stats, preseason projections, and ROS projections attempt JSON using the
-authenticated browser session, with Selenium CSV fallback on API failure.
+Actual stats, preseason projections, ROS projections, and auction exports request
+JSON directly, without opening a browser page or logging in. Selenium opens and
+logs in only if an API request or its response validation requires CSV fallback.
 Actual stats fetch every page through `totalCount`, checking pagination
 completeness and required columns before writing. Auction exports also attempt the auction API
 first, with Selenium CSV fallback for request or response-validation failures.
@@ -414,7 +415,8 @@ all rows, including blank names or IDs, duplicate IDs, and missing cell values.
 Cell-value handling belongs to downstream processing.
 
 Set `FANGRAPHS_USERNAME` and `FANGRAPHS_PASSWORD` in the environment or repository
-`.env`. Imports, `--help`, and `--dry-run` do not start Chrome. Downloads use an
+`.env` for CSV fallback; a successful API-only run does not require credentials or
+Chrome. Imports, `--help`, and `--dry-run` do not start Chrome. Downloads use an
 isolated temporary directory, and the browser closes even on failure. File paths
 resolve relative to the application rather than the caller's working directory.
 
