@@ -12,6 +12,8 @@ publication:
 downloads:
   stats_season: 2026
   projection_season: 2027
+  season_start: "2027-03-29"
+  season_end: "2027-09-26"
   stats_min_pa: 100
   stats_min_ip: 40
   projection_systems:

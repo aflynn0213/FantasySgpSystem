@@ -1216,23 +1216,14 @@ CMD ["sh", "-c", "streamlit run app.py --server.port=${PORT} --server.address=0.
 
 ### Deployment Scripts
 
-#### deploy_inseason.sh
+#### deploy_season_jobs.sh
 
 ```bash
-#!/bin/bash
-# Build and deploy the job container
-
-# Build Docker image
-docker build -t gcr.io/PROJECT_ID/sgp-job:latest -f Dockerfile.job .
-
-# Push to GCR
-docker push gcr.io/PROJECT_ID/sgp-job:latest
-
-# Deploy to Cloud Run Jobs
-gcloud run jobs update sgp-inseason-job \
-    --image gcr.io/PROJECT_ID/sgp-job:latest \
-    --region us-central1
+bash deploy_season_jobs.sh
 ```
+
+Builds and deploys the shared job image, then creates or updates both the
+in-season and preseason Cloud Run jobs with their respective entrypoints.
 
 #### UI/deploy_UI.sh
 
@@ -1253,18 +1244,32 @@ gcloud run services update sgp-viewer \
 
 #### entrypoints/inseason_entrypoint.sh
 
-Set `WEEKS_COMPLETED` explicitly, or set `SEASON_START=YYYY-MM-DD` so the runner
-calculates completed weeks, clamped to 0?26. There is no hardcoded season date.
-Keep this date aligned with the actual-stat season and your league calendar.
+`downloads.season_start` and `downloads.season_end` in `config.yml` define the
+annual regular-season date window. The workflow uses their month/day each year
+to select the season automatically. Outside that window, it downloads the
+completed season's EOY data and the upcoming season's preseason projections,
+then calculates EOY and preseason results. Inside the window, it downloads
+current-season stats and ROS projections, then calculates TD and ROS results
+for the configured systems. Keep the configured season years one year apart
+and aligned with the year in the season dates; the workflow advances runtime
+years from the date.
 
 ```bash
+python -m utils.seasonal_workflow inseason --dry-run
 WEEKS_COMPLETED=10 bash entrypoints/inseason_entrypoint.sh
 ```
 
-The runner's download command remains commented out, as before. To refresh
-actual stats and ROS manually, run `python update_scripts/get_projections_stats.py
---mode inseason --stats-season 2027`. The ATC/to-date calculation still needs its preseason ATC projection and auction
-workbooks; the ROS inputs are supplied by the in-season download mode.
+`WEEKS_COMPLETED` is an optional in-season override (1–26); otherwise the runner
+calculates it from `season_start`. The dedicated
+`entrypoints/preseason_entrypoint.sh` refreshes and calculates every configured
+hitter/pitcher projection-system pair.
+
+Cloud Build and `deploy_season_jobs.sh` provision both Cloud Run jobs. To run the
+preseason workflow manually:
+
+```bash
+gcloud run jobs execute preseason-job --region us-central1
+```
 
 ---
 
@@ -1982,12 +1987,17 @@ print(driver.page_source)  # Print HTML
 
 2. **Check week calculation:**
 ```python
-# Verify season start date is correct
-import os
+# Verify season window and week count from config.yml
 from datetime import date
-season_start = date.fromisoformat(os.environ["SEASON_START"])
-weeks = max(0, min(26, (date.today() - season_start).days // 7))
-print(f"Current week: {weeks}")  # Should be 0-26
+import yaml
+
+with open("config.yml", encoding="utf-8") as config_file:
+    downloads = yaml.safe_load(config_file)["downloads"]
+season_start = date.fromisoformat(downloads["season_start"])
+season_end = date.fromisoformat(downloads["season_end"])
+today = date.today()
+weeks = min(26, max(1, (today - season_start).days // 7 + 1))
+print(f"In season: {season_start <= today <= season_end}; week: {weeks}")
 ```
 
 3. **Inspect input data:**

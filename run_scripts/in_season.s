@@ -1,6 +1,6 @@
 #!/bin/bash
+set -euo pipefail
 
-python update_scripts/get_projections_stats.py --mode eoy
-python main.py -b _eoy -p _eoy -wk 26
+python -m utils.seasonal_workflow inseason
 
 

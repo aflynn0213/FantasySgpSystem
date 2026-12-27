@@ -1,6 +1,7 @@
 substitutions:
   _REGION: us-central1
   _JOB_NAME: inseason-job
+  _PRESEASON_JOB_NAME: preseason-job
   _IMAGE_NAME: inseason-sgp
   _REPO: gcr.io
   _CACHE_IMAGE: ${_IMAGE_NAME}-cache
@@ -64,6 +65,8 @@ steps:
             --region "${_REGION}" \
             --memory "1Gi" \
             --service-account "sgp-gcs-access@$PROJECT_ID.iam.gserviceaccount.com" \
+            --command=/bin/bash \
+            --args=entrypoints/inseason_entrypoint.sh \
             --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
         else
           gcloud run jobs create "${_JOB_NAME}" \
@@ -71,9 +74,32 @@ steps:
             --region "${_REGION}" \
             --memory "1Gi" \
             --service-account "sgp-gcs-access@$PROJECT_ID.iam.gserviceaccount.com" \
+            --command=/bin/bash \
+            --args=entrypoints/inseason_entrypoint.sh \
             --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
         fi
         echo "[✓] Job updated: ${_JOB_NAME}"
+
+        if gcloud run jobs describe "${_PRESEASON_JOB_NAME}" --region "${_REGION}" >/dev/null 2>&1; then
+          gcloud run jobs update "${_PRESEASON_JOB_NAME}" \
+            --image "$$IMG" \
+            --region "${_REGION}" \
+            --memory "1Gi" \
+            --service-account "sgp-gcs-access@$PROJECT_ID.iam.gserviceaccount.com" \
+            --command=/bin/bash \
+            --args=entrypoints/preseason_entrypoint.sh \
+            --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
+        else
+          gcloud run jobs create "${_PRESEASON_JOB_NAME}" \
+            --image "$$IMG" \
+            --region "${_REGION}" \
+            --memory "1Gi" \
+            --service-account "sgp-gcs-access@$PROJECT_ID.iam.gserviceaccount.com" \
+            --command=/bin/bash \
+            --args=entrypoints/preseason_entrypoint.sh \
+            --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
+        fi
+        echo "[✓] Job updated: ${_PRESEASON_JOB_NAME}"
 
   # ── Step 3: Execute the job (runs it immediately after deploy) ───────────
   - name: gcr.io/google.com/cloudsdktool/cloud-sdk
