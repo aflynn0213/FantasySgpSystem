@@ -398,8 +398,8 @@ for all players.
 
 Actual stats, preseason projections, and ROS projections attempt JSON using the
 authenticated browser session, with Selenium CSV fallback on API failure.
-Actual stats fetch every page through `totalCount`, validating IDs, season,
-and required columns before writing. Auction exports also attempt the auction API
+Actual stats fetch every page through `totalCount`, checking pagination
+completeness and required columns before writing. Auction exports also attempt the auction API
 first, with Selenium CSV fallback for request or response-validation failures.
 The API reuses the generated league query, fixes `possrc=games`, and preserves
 the captured defaults (`dc=0`, `adp=1000`, `adptf=30`, `aav=avg_salary`,
@@ -409,9 +409,9 @@ Existing output filenames and publication paths remain loader-compatible.
 Both API and CSV results pass the same dataset validator before replacing a
 workbook or publishing. Invalid API data triggers CSV fallback; invalid fallback
 data raises an error, preserves the previous workbook, and skips publication.
-The validator checks player identities, required stats/auction columns, and
-duplicate IDs for stats and auction datasets. Actual-stat CSVs may omit `Season`;
-when present, it must match the requested year.
+The validator rejects empty datasets and missing required columns. It preserves
+all rows, including blank names or IDs, duplicate IDs, and missing cell values.
+Cell-value handling belongs to downstream processing.
 
 Set `FANGRAPHS_USERNAME` and `FANGRAPHS_PASSWORD` in the environment or repository
 `.env`. Imports, `--help`, and `--dry-run` do not start Chrome. Downloads use an

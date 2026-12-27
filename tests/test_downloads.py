@@ -66,7 +66,7 @@ def test_normalizes_api_rows(wrapper):
     assert frame.iloc[0]["PlayerId"] == "001"
 
 
-@pytest.mark.parametrize("payload", [[], {"data": []}, [{"Name": "Missing ID"}], [{"Name": "Null ID", "PlayerId": None}]])
+@pytest.mark.parametrize("payload", [[], {"data": []}, [{"Name": "Missing ID"}]])
 def test_rejects_invalid_api_data(payload):
     with pytest.raises(ValueError):
         download.normalize_rows(payload)
@@ -182,9 +182,7 @@ def test_stats_pagination_and_names(monkeypatch, stat, minimum):
 
 @pytest.mark.parametrize("second", [
     {"data": [], "totalCount": 2},
-    {"data": [stats_row(1)], "totalCount": 2},
     {"data": [stats_row(2)], "totalCount": 3},
-    {"data": [stats_row(2, season=2025)], "totalCount": 2},
 ])
 def test_stats_rejects_partial_or_inconsistent_pages(monkeypatch, second):
     monkeypatch.setattr(download, "request_json", Mock(side_effect=[
@@ -257,8 +255,7 @@ def test_auction_publication_failure_does_not_trigger_fallback(monkeypatch, tmp_
     csv.assert_not_called()
 
 
-@pytest.mark.parametrize("rows", [[], [{"Name": "A", "PlayerId": "1", "POS": "OF"}],
-    [{"Name": "A", "PlayerId": "1", "POS": "OF", "PA": 100}] * 2])
+@pytest.mark.parametrize("rows", [[], [{"Name": "A", "PlayerId": "1", "POS": "OF"}]])
 def test_auction_rejects_invalid_payload(monkeypatch, cfg, rows):
     monkeypatch.setattr(download, "request_json", Mock(return_value={"data": rows}))
     with pytest.raises(ValueError):
@@ -465,25 +462,113 @@ def test_shared_validation_controls_fallback_and_preserves_workbook(monkeypatch,
     csv.assert_called_once_with(driver, item.url, tmp_path)
 
 
-@pytest.mark.parametrize("problem", ["empty", "blank_id", "null_name", "duplicate", "wrong_season"])
-def test_invalid_stats_csv_is_not_published(monkeypatch, tmp_path, cfg, problem):
-    item = download.build_datasets(cfg, "eoy")[0]
-    frame = valid_frame(item)
-    if problem == "empty":
-        frame = frame.iloc[:0]
-    elif problem == "blank_id":
-        frame["PlayerId"] = " "
-    elif problem == "null_name":
-        frame["Name"] = None
-    elif problem == "duplicate":
-        frame = pd.concat([frame, frame], ignore_index=True)
-    else:
-        frame["Season"] = 2025
-    monkeypatch.setattr(download, "stats_frame", Mock(side_effect=requests.HTTPError()))
-    monkeypatch.setattr(download, "csv_frame", Mock(return_value=frame))
+@pytest.mark.parametrize("kind", ["projection", "stats", "auction"])
+@pytest.mark.parametrize("source", ["api", "csv"])
+def test_download_preserves_rows_with_missing_values(monkeypatch, tmp_path, cfg, capsys, kind, source):
+    item = next(item for item in download.build_datasets(cfg, "eoy" if kind == "stats" else "preseason") if item.kind == kind)
+    good = valid_frame(item)
+    good["Team"] = None
+    good["ADP"] = None
+    rows = [good]
+    for column, value in [("Name", None), ("Name", "  "), ("PlayerId", None), ("PlayerId", " ")]:
+        bad = good.copy()
+        bad["PlayerId"] = "sa3062961"
+        bad[column] = value
+        rows.append(bad)
+    dirty = pd.concat(rows, ignore_index=True)
+    fetch = Mock(return_value=dirty, side_effect=requests.HTTPError() if source == "csv" else None)
+    monkeypatch.setattr(download, {"projection":"projection_frame", "stats":"stats_frame", "auction":"auction_frame"}[kind], fetch)
+    csv = Mock(return_value=dirty)
+    monkeypatch.setattr(download, "csv_frame", csv)
     publish = Mock()
     monkeypatch.setattr(download, "publish_dataset", publish)
-    with pytest.raises(ValueError):
+    download.download_dataset(Mock(), item, tmp_path, tmp_path)
+    saved = pd.read_excel(tmp_path / item.path, dtype={"PlayerId": str})
+    assert len(saved) == 5
+    pd.testing.assert_frame_equal(saved.isna(), dirty.isna())
+    pd.testing.assert_frame_equal(
+        saved.astype(object).fillna(""), dirty.astype(object).fillna(""), check_dtype=False)
+    assert saved.iloc[0]["PlayerId"] == "001"
+    assert pd.isna(saved.iloc[0]["Team"])
+    assert pd.isna(saved.iloc[0]["ADP"])
+    assert csv.call_count == int(source == "csv")
+    publish.assert_called_once()
+    warning = capsys.readouterr().out
+    assert "dropped" not in warning
+
+
+def test_normalization_preserves_null_ids(cfg):
+    item = download.build_datasets(cfg, "preseason")[0]
+    frame = download.normalize_rows([
+        {"PlayerName":"No ID", "playerid":None},
+        {"PlayerName":"Good", "playerid":"001"},
+    ])
+    assert pd.isna(frame.iloc[0]["PlayerId"])
+    cleaned = download.validate_dataset(frame, item)
+    assert cleaned is frame
+    assert len(cleaned) == 2
+    assert cleaned.iloc[1]["PlayerId"] == "001"
+
+
+def test_stats_pagination_preserves_missing_values(monkeypatch, cfg):
+    unnamed = stats_row(2)
+    unnamed["PlayerName"] = None
+    no_id = stats_row(None)
+    request = Mock(side_effect=[
+        {"data":[stats_row(1), unnamed], "totalCount":4},
+        {"data":[no_id, stats_row(3)], "totalCount":4},
+    ])
+    monkeypatch.setattr(download, "request_json", request)
+    item = download.build_datasets(cfg, "eoy")[0]
+    frame = download.stats_frame(Mock(), item.url, page_size=2)
+    cleaned = download.validate_dataset(frame, item)
+    assert request.call_count == 2
+    assert cleaned is frame
+    assert len(cleaned) == 4
+    assert cleaned["PlayerId"].dropna().tolist() == ["1", "2", "3"]
+    assert pd.isna(cleaned.iloc[1]["Name"])
+    assert pd.isna(cleaned.iloc[2]["PlayerId"])
+
+
+def test_empty_fallback_preserves_previous_workbook(monkeypatch, tmp_path, cfg):
+    item = download.build_datasets(cfg, "preseason")[0]
+    path = tmp_path / item.path
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"previous workbook")
+    invalid = pd.DataFrame(columns=["Name", "PlayerId"])
+    monkeypatch.setattr(download, "projection_frame", Mock(return_value=invalid))
+    csv = Mock(return_value=invalid)
+    monkeypatch.setattr(download, "csv_frame", csv)
+    publish = Mock()
+    monkeypatch.setattr(download, "publish_dataset", publish)
+    with pytest.raises(ValueError, match="no player rows"):
         download.download_dataset(Mock(), item, tmp_path, tmp_path)
-    assert not (tmp_path / item.path).exists()
+    csv.assert_called_once()
+    assert path.read_bytes() == b"previous workbook"
+    assert not path.with_suffix(".tmp.xlsx").exists()
     publish.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["projection", "stats", "auction"])
+def test_validator_preserves_all_null_and_duplicate_rows(cfg, kind):
+    item = next(item for item in download.build_datasets(cfg, "eoy" if kind == "stats" else "preseason") if item.kind == kind)
+    frame = valid_frame(item)
+    frame.loc[0, :] = None
+    frame = pd.concat([frame, frame], ignore_index=True)
+    assert download.validate_dataset(frame, item) is frame
+    assert len(frame) == 2
+    assert frame.isna().all().all()
+
+
+def test_stats_pagination_preserves_duplicate_ids_and_season_values(monkeypatch, cfg):
+    request = Mock(side_effect=[
+        {"data": [stats_row(1)], "totalCount": 2},
+        {"data": [stats_row(1, season=2025)], "totalCount": 2},
+    ])
+    monkeypatch.setattr(download, "request_json", request)
+    item = download.build_datasets(cfg, "eoy")[0]
+    frame = download.stats_frame(Mock(), item.url, page_size=1)
+    assert download.validate_dataset(frame, item) is frame
+    assert frame["PlayerId"].tolist() == ["1", "1"]
+    assert frame["Season"].tolist() == [2026, 2025]
+    assert request.call_count == 2

@@ -325,6 +325,7 @@ def normalize_rows(payload):
     if not rows:
         raise ValueError("FanGraphs API returned no player rows")
     frame = pd.DataFrame(rows)
+    id_column = next((column for column in ("PlayerId", "playerid", "playerids") if column in frame), None)
     # Leaderboards supply HTML links in Name/Team alongside plain-text fields.
     if "PlayerName" in frame:
         frame["Name"] = frame["PlayerName"]
@@ -338,10 +339,8 @@ def normalize_rows(payload):
                 break
     if not {"Name", "PlayerId"}.issubset(frame.columns):
         raise ValueError("FanGraphs response needs Name and PlayerId columns")
-    if frame["PlayerId"].isna().any():
-        raise ValueError("FanGraphs response contains missing player IDs")
-    frame = frame.drop(columns=["playerids"], errors="ignore")
-    frame["PlayerId"] = frame["PlayerId"].astype(str)
+    # Preserve missing IDs and avoid pandas converting integer IDs to floats.
+    frame["PlayerId"] = pd.array([row.get(id_column) for row in rows], dtype="string")
     return frame
 
 
@@ -366,15 +365,15 @@ def auction_frame(driver, url):
 
 
 def stats_frame(driver, url, page_size=500):
-    """Fetch the complete leaderboard; reject partial or repeated pages."""
+    """Fetch the complete leaderboard; reject incomplete pagination."""
     query = parse_qs(urlsplit(url).query, keep_blank_values=True)
     params = {key: values[0] for key, values in query.items()}
     params.update(type=8, pageitems=page_size, pagenum=1, baseball="mlb", level=0,
                   org=0, nost=0, rost=0, age="", hand="", players="", postseason="",
                   sortdir="default", sortstat="WAR")
     frames = []
-    seen = set()
     total = None
+    received = 0
     for page in range(1, 1001):
         params["pagenum"] = page
         payload = request_json(driver, url, "https://www.fangraphs.com/api/leaders/major-league/data", params)
@@ -387,16 +386,11 @@ def stats_frame(driver, url, page_size=500):
             raise ValueError("Stats leaderboard changed during pagination")
         total = count
         frame = normalize_rows(payload["data"])
-        ids = set(frame["PlayerId"])
-        if len(ids) != len(frame) or ids & seen:
-            raise ValueError("Stats API returned duplicate players across pages")
-        if "Season" not in frame or not pd.to_numeric(frame["Season"]).eq(int(params["season"])).all():
-            raise ValueError("Stats API returned an unexpected season")
-        seen.update(ids)
         frames.append(frame)
-        if len(seen) > total:
+        received += len(frame)
+        if received > total:
             raise ValueError("Stats API row count exceeds totalCount")
-        if len(seen) == total:
+        if received == total:
             return pd.concat(frames, ignore_index=True)
     raise ValueError("Stats API pagination exceeded its safety limit")
 
@@ -424,10 +418,10 @@ def csv_frame(driver, url, download_folder, timeout=90):
 
 
 def validate_dataset(frame, dataset):
-    """Apply the same dataset contract to normalized API and CSV results.
+    """Check nonempty data and required columns, preserving all cell values.
 
-    API pagination checks remain in stats_frame. CSV exports may omit Season;
-    when present, it must match the requested actual-stat season.
+    Cell-value handling belongs to downstream processing. API pagination
+    completeness checks remain in stats_frame.
     """
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         raise ValueError(f"{dataset.path}: no player rows")
@@ -446,14 +440,7 @@ def validate_dataset(frame, dataset):
     missing = required - set(frame.columns)
     if missing:
         raise ValueError(f"{dataset.path}: missing required columns: {sorted(missing)}")
-    for column in ("Name", "PlayerId"):
-        if frame[column].isna().any() or frame[column].astype(str).str.strip().eq("").any():
-            raise ValueError(f"{dataset.path}: missing {column} values")
-    if dataset.kind in {"auction", "stats"} and frame["PlayerId"].astype(str).duplicated().any():
-        raise ValueError(f"{dataset.path}: duplicate player IDs")
-    if dataset.kind == "stats" and "Season" in frame:
-        if not pd.to_numeric(frame["Season"], errors="coerce").eq(dataset.season).all():
-            raise ValueError(f"{dataset.path}: unexpected season")
+    return frame
 
 
 def download_dataset(driver, dataset, root, download_folder):
