@@ -1,7 +1,7 @@
 # config.yml
 
 # Set to false on machines without GCS credentials to skip all uploads/downloads.
-use_gcs: false
+use_gcs: true
 write_database: false
 publication:
   season: null
