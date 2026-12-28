@@ -53,12 +53,24 @@ def test_inseason_job_uses_previous_year_eoy_and_preseason_before_start(config):
     }
 
 
-@pytest.mark.parametrize("today", [date(2027, 3, 29), date(2027, 9, 26)])
-def test_inseason_job_uses_td_and_ros_inside_season(config, today):
-    plan = plan_job("inseason", config, today=today)
+@pytest.mark.parametrize(
+    "today,override,expected_weeks,expected_ros",
+    [
+        (date(2027, 3, 29), None, 1, 1),
+        (date(2027, 9, 19), None, 25, 1),
+        (date(2027, 9, 20), None, 26, 0),
+        (date(2027, 9, 26), None, 26, 0),
+        (date(2027, 4, 10), 25, 25, 1),
+        (date(2027, 4, 10), 26, 26, 0),
+    ],
+)
+def test_inseason_job_uses_td_and_ros_inside_season(
+    config, today, override, expected_weeks, expected_ros
+):
+    plan = plan_job("inseason", config, today=today, weeks_completed=override)
 
     assert plan.route.startswith("in-season")
-    assert plan.weeks_completed is not None
+    assert plan.weeks_completed == expected_weeks
     assert plan.commands[0][-4:] == (
         "--stats-season", "2027", "--projection-season", "2027"
     )
@@ -71,7 +83,7 @@ def test_inseason_job_uses_td_and_ros_inside_season(config, today):
         if "-b" in command and command[command.index("-b") + 1].endswith("_ros")
     ]
     assert len(td_commands) == 2
-    assert len(ros_commands) == 1
+    assert len(ros_commands) == expected_ros
     assert all(
         command[-2:] == ("-wk", str(plan.weeks_completed))
         for command in td_commands + ros_commands
