@@ -180,7 +180,8 @@ def plan_job(job, config, today=None, weeks_completed=None):
             projection_season=projection_season,
         ),
         *_calculation_commands(downloads, "projection_systems", "td", weeks),
-        *_calculation_commands(downloads, "ros_systems", "ros", weeks),
+        *(_calculation_commands(downloads, "ros_systems", "ros", weeks)
+          if weeks < _SEASON_LENGTH_WEEKS else []),
     ]
     return JobPlan("in-season (to-date and rest-of-season)", tuple(commands), weeks)
 
