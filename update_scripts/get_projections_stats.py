@@ -426,7 +426,7 @@ def validate_dataset(frame, dataset):
     required = {"Name", "PlayerId"}
     if dataset.kind == "auction":
         required |= {"POS", "PA" if role == "bat" else "IP"}
-    elif dataset.kind == "stats":
+    elif dataset.kind in {"stats", "projection"}:
         required |= {"PA", "AB", "SH", "R", "HR", "RBI", "SB", "OBP", "SLG"} if role == "bat" else {
             "GS", "IP", "QS", "SV", "HLD", "SO", "BB", "ER", "H", "TBF"}
     elif dataset.kind != "projection":
