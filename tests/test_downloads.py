@@ -91,13 +91,14 @@ def test_api_fallback_and_publication(monkeypatch, tmp_path, cfg, api_fails, gro
 
 
 def test_publication_failure_does_not_repeat_download(monkeypatch, tmp_path, cfg):
-    api = Mock(return_value=pd.DataFrame({"Name": ["Player"], "PlayerId": ["1"]}))
+    item = download.build_datasets(cfg, "preseason")[0]
+    api = Mock(return_value=valid_frame(item))
     csv = Mock()
     monkeypatch.setattr(download, "projection_frame", api)
     monkeypatch.setattr(download, "csv_frame", csv)
     monkeypatch.setattr(download, "publish_dataset", Mock(side_effect=RuntimeError("publish failed")))
     with pytest.raises(RuntimeError, match="publish failed"):
-        download.download_dataset(download.build_datasets(cfg, "preseason")[0], tmp_path, tmp_path, Mock())
+        download.download_dataset(item, tmp_path, tmp_path, Mock())
     csv.assert_not_called()
     api.assert_called_once()
 
@@ -437,7 +438,7 @@ def valid_frame(item):
     row = {"Name": "Player", "PlayerId": "001"}
     if item.kind == "auction":
         row.update(POS="OF" if "hitting" in item.path else "SP", PA=100, IP=50)
-    elif item.kind == "stats":
+    elif item.kind in {"stats", "projection"}:
         row.update(PA=100, AB=90, SH=0, R=10, HR=2, RBI=8, SB=1, OBP=.3, SLG=.4,
                    GS=10, IP=50, QS=3, SV=0, HLD=0, SO=40, BB=10, ER=20, H=45, TBF=200)
     return pd.DataFrame([row])
@@ -510,9 +511,10 @@ def test_download_preserves_rows_with_missing_values(monkeypatch, tmp_path, cfg,
 
 def test_normalization_preserves_null_ids(cfg):
     item = download.build_datasets(cfg, "preseason")[0]
+    fields = valid_frame(item).drop(columns=["Name", "PlayerId"]).iloc[0].to_dict()
     frame = download.normalize_rows([
-        {"PlayerName":"No ID", "playerid":None},
-        {"PlayerName":"Good", "playerid":"001"},
+        {"PlayerName":"No ID", "playerid":None, **fields},
+        {"PlayerName":"Good", "playerid":"001", **fields},
     ])
     assert pd.isna(frame.iloc[0]["PlayerId"])
     cleaned = download.validate_dataset(frame, item)
