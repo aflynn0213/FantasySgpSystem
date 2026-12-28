@@ -127,7 +127,7 @@ def _weeks_for(today, season_start, override):
             raise ValueError("WEEKS_COMPLETED must be an integer from 1 through 26")
         return override
     elapsed_days = (today - season_start).days
-    return min(_SEASON_LENGTH_WEEKS, max(1, elapsed_days // 7 + 1))
+    return min(_SEASON_LENGTH_WEEKS, max(1, elapsed_days // 7))
 
 
 def plan_job(job, config, today=None, weeks_completed=None):
