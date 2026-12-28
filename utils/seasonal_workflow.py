@@ -59,7 +59,7 @@ def _season_settings(config):
     if (
         not isinstance(stats_season, int)
         or isinstance(stats_season, bool)
-        or stats_season != projection_season - 1
+        or stats_season not in (projection_season - 1, projection_season)
     ):
         raise ValueError(
             "downloads.stats_season must be the year before projection_season"
