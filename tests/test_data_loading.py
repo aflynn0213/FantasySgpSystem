@@ -105,6 +105,7 @@ def test_season_workbook_loader_sorts_categories_and_calculates_parameters(tmp_p
         season_weights={2024: 1, 2025: 2},
         category_divisors={"R": 2, "SO": 2, "SV_HLD": 2},
         expected_team_count=4,
+        expected_categories={"r", "era", "so", "SV/HLD"},
     )
 
     params = loader.load()
@@ -117,6 +118,35 @@ def test_season_workbook_loader_sorts_categories_and_calculates_parameters(tmp_p
         [1600 / 3, 1100 / 3, 200, 100]
     )
     assert loader.average_standings["ERA"] == pytest.approx([2, 3, 4, 17 / 3])
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected_categories", "missing", "unexpected"),
+    [
+        (["R"], {"R", "HR"}, "['HR']", "[]"),
+        (["R", "HR"], {"R"}, "[]", "['HR']"),
+    ],
+)
+def test_season_workbook_loader_rejects_categories_not_in_config(
+    tmp_path: Path, headers, expected_categories, missing, unexpected
+):
+    workbook = tmp_path / "seasons.xlsx"
+    wb = Workbook()
+    sheet = wb.active
+    sheet.title = "2024"
+    sheet.append(headers)
+    for value in (10, 8, 6, 4):
+        sheet.append([value] * len(headers))
+    wb.save(workbook)
+
+    with pytest.raises(ValueError) as exc_info:
+        SeasonWorkbookLeagueHistLoader(
+            workbook, expected_categories=expected_categories
+        ).load()
+
+    assert f"missing {missing}" in str(exc_info.value)
+    assert f"unexpected {unexpected}" in str(exc_info.value)
+    assert "Season sheet 2024" in str(exc_info.value)
 
 
 def test_season_workbook_loader_rejects_mismatched_season_categories(tmp_path: Path):
@@ -138,7 +168,9 @@ def test_season_workbook_loader_rejects_mismatched_season_categories(tmp_path: P
     wb.save(workbook)
 
     with pytest.raises(ValueError, match="different categories"):
-        SeasonWorkbookLeagueHistLoader(workbook).load()
+        SeasonWorkbookLeagueHistLoader(
+            workbook, expected_categories={"R", "HR"}
+        ).load()
 
 
 def test_season_workbook_loader_rejects_weights_not_matching_sheets(tmp_path: Path):

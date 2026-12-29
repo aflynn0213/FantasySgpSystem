@@ -170,8 +170,11 @@ def test_season_sheet_history_source_uses_configured_weights_and_roster_divisors
             "num_relievers": 4,
         },
         "categories": {
-            "hitters": {"counting": ["R", "HR"]},
-            "pitchers": {"counting": ["SO", "QS", "SV_HLD"]},
+            "hitters": {"counting": ["R", "HR"], "rate": [["OBP", "PA_SH"]]},
+            "pitchers": {
+                "counting": ["SO", "QS", "SV_HLD"],
+                "rate": [["ERA", "IP"]],
+            },
         },
     }
     loader = Mock()
@@ -193,6 +196,7 @@ def test_season_sheet_history_source_uses_configured_weights_and_roster_divisors
             "SV_HLD": 4,
         },
         expected_team_count=12,
+        expected_categories={"R", "HR", "OBP", "SO", "QS", "SV_HLD", "ERA"},
     )
 
 
@@ -209,6 +213,10 @@ def test_auto_history_source_selects_calculation_for_year_sheets(
             "workbook_path": "seasons.xlsx",
         },
         "defaults": {"num_teams": 12},
+        "categories": {
+            "hitters": {"counting": ["R"], "rate": []},
+            "pitchers": {"counting": ["SO"], "rate": []},
+        },
     }
     constructor = Mock()
     monkeypatch.setattr(app, "SeasonWorkbookLeagueHistLoader", constructor)
