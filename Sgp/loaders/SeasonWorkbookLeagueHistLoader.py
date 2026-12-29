@@ -24,6 +24,7 @@ class SeasonWorkbookLeagueHistLoader:
         lower_is_better: Iterable[str] = ("ERA", "WHIP"),
         category_divisors: Optional[Mapping[str, float]] = None,
         expected_team_count: Optional[int] = None,
+        expected_categories: Optional[Iterable[str]] = None
     ):
         self.workbook_path = workbook_path
         self.season_weights = season_weights
@@ -35,6 +36,11 @@ class SeasonWorkbookLeagueHistLoader:
             for category, divisor in (category_divisors or {}).items()
         }
         self.expected_team_count = expected_team_count
+        self.expected_categories = (
+            {self._canonical_category(category) for category in expected_categories}
+            if expected_categories is not None
+            else None
+        )
 
     @classmethod
     def _canonical_category(cls, category: str) -> str:
@@ -188,10 +194,13 @@ class SeasonWorkbookLeagueHistLoader:
             years = sorted(season_sheets)
             weights = self._weights_for(years)
             categories = set(season_sheets[years[0]])
-            if categories != self.category_divisors.keys():
+            if (self.expected_categories is not None
+                and categories != self.expected_categories):
                 raise ValueError(
-                    f"Categories in season sheets {categories} do not match expected categories {self.category_divisors.keys()}"
-                )
+                    f"Season sheet {years[0]} categories do not match configuration: "
+                    f"missing {sorted(self.expected_categories - categories)}, "
+                    f"unexpected {sorted(categories - self.expected_categories)}" )
+            
             team_counts = {
                 year: len(next(iter(season_sheets[year].values())))
                 for year in years

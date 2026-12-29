@@ -88,6 +88,13 @@ def _create_league_history_loader(repo_root, cfg):
                 cfg, league_params.get("category_divisors")
             ),
             expected_team_count=cfg.get("defaults", {}).get("num_teams"),
+            expected_categories={
+                category for role in ("hitters", "pitchers") 
+                for category in (
+                    cfg["categories"][role]["counting"] + 
+                    [cat for cat,_ in cfg["categories"][role]["rate"]]
+                )
+            }
         )
     raise ValueError(
         "league_params.source must be 'auto', 'parameters', or 'season_sheets'"
