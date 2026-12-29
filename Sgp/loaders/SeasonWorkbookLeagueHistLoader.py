@@ -164,6 +164,8 @@ class SeasonWorkbookLeagueHistLoader:
             (place - x_mean) * (value - y_mean)
             for place, value in zip(places, values)
         ) / x_variance
+        if slope == 0:
+            raise ValueError("Cannot calculate SGPs or fit standings line with zero slope")
         intercept = y_mean - slope * x_mean
         return slope, intercept
 
@@ -186,6 +188,10 @@ class SeasonWorkbookLeagueHistLoader:
             years = sorted(season_sheets)
             weights = self._weights_for(years)
             categories = set(season_sheets[years[0]])
+            if categories != self.category_divisors.keys():
+                raise ValueError(
+                    f"Categories in season sheets {categories} do not match expected categories {self.category_divisors.keys()}"
+                )
             team_counts = {
                 year: len(next(iter(season_sheets[year].values())))
                 for year in years
