@@ -8,6 +8,7 @@ DATE_TAG="v_$(date +%y%m%d)"
 
 # Job (batch)
 JOB_NAME="inseason-job"
+PRESEASON_JOB_NAME="preseason-job"
 JOB_IMAGE="gcr.io/$PROJECT_ID/inseason-sgp:$DATE_TAG"
 JOB_DOCKERFILE="Dockerfile.job"
 JOB_CONTEXT="."
@@ -34,6 +35,8 @@ if gcloud run jobs describe "$JOB_NAME" --region "$REGION" >/dev/null 2>&1; then
     --region "$REGION" \
     --memory 1Gi \
     --service-account "$JOB_SA" \
+    --command=/bin/bash \
+    --args=entrypoints/inseason_entrypoint.sh \
     --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
 else
   gcloud run jobs create "$JOB_NAME" \
@@ -41,8 +44,31 @@ else
     --region "$REGION" \
     --memory 1Gi \
     --service-account "$JOB_SA" \
+    --command=/bin/bash \
+    --args=entrypoints/inseason_entrypoint.sh \
     --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
 fi
 echo "[✓] Job ready: $JOB_NAME"
 
+echo "[*] Deploying/Updating Cloud Run JOB: $PRESEASON_JOB_NAME"
+if gcloud run jobs describe "$PRESEASON_JOB_NAME" --region "$REGION" >/dev/null 2>&1; then
+  gcloud run jobs update "$PRESEASON_JOB_NAME" \
+    --image "$JOB_IMAGE" \
+    --region "$REGION" \
+    --memory 1Gi \
+    --service-account "$JOB_SA" \
+    --command=/bin/bash \
+    --args=entrypoints/preseason_entrypoint.sh \
+    --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
+else
+  gcloud run jobs create "$PRESEASON_JOB_NAME" \
+    --image "$JOB_IMAGE" \
+    --region "$REGION" \
+    --memory 1Gi \
+    --service-account "$JOB_SA" \
+    --command=/bin/bash \
+    --args=entrypoints/preseason_entrypoint.sh \
+    --set-secrets=FANGRAPHS_USERNAME=fangraphs-username:latest,FANGRAPHS_PASSWORD=fangraphs-password:latest
+fi
+echo "[✓] Job ready: $PRESEASON_JOB_NAME"
 
