@@ -1,11 +1,8 @@
 substitutions:
   _REGION: us-central1
   _JOB_NAME: inseason-job
-<<<<<<< HEAD
   _PROCESSING_JOB_NAME: sgp-processing-job
-=======
   _PRESEASON_JOB_NAME: preseason-job
->>>>>>> origin/issue74a
   _IMAGE_NAME: inseason-sgp
   _REPO: gcr.io
   _CACHE_IMAGE: ${_IMAGE_NAME}-cache
