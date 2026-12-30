@@ -8,7 +8,7 @@ from utils.common_utils import load_config
 
 
 def refresh_selected_inputs(config, repo_root, cfg):
-    from update_scripts.refresh_excel_projections import refresh_for_run
+    from update_scripts.get_projections_stats import refresh_for_run
 
     return refresh_for_run(config, repo_root, cfg)
 
