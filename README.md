@@ -407,6 +407,11 @@ the captured defaults (`dc=0`, `adp=1000`, `adptf=30`, `aav=avg_salary`,
 `tiersd=0.15`). Mode-specific position-eligibility thresholds are not implemented.
 Existing output filenames and publication paths remain loader-compatible.
 
+For a selected processing run, `--refresh-projections` refreshes only its
+required workbooks through this downloader. To-date runs use the configured
+projection season for actual stats; end-of-year runs use the configured stats
+season. Without that option, processing uses existing inputs.
+
 Both API and CSV results pass the same dataset validator before replacing a
 workbook or publishing. Invalid API data triggers CSV fallback; invalid fallback
 data raises an error, preserves the previous workbook, and skips publication.

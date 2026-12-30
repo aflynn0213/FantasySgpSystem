@@ -150,37 +150,37 @@ def test_orchestrator_refreshes_before_calculation(tmp_path):
     assert [event[0] for event in events] == ["load", "refresh", "calculate"]
 
 
-def test_refresh_tasks_match_ros_loader_paths_and_include_ip_adjustment(tmp_path):
-    from update_scripts.refresh_excel_projections import build_refresh_tasks
+def test_refresh_tasks_match_ros_loader_paths_and_include_ip_adjustment():
+    from update_scripts.get_projections_stats import build_selected_datasets
 
     config = RunConfig(
         "ros", "batx", "oopsy", ip_adjustment="atc_pre"
     )
-    tasks = build_refresh_tasks(config, tmp_path, {})
-    by_blob = {task["blob"]: task for task in tasks}
+    cfg = {"downloads": {"projection_season": 2027}}
+    tasks = build_selected_datasets(config, cfg)
+    by_blob = {task.path: task for task in tasks}
 
     assert "ros/fangraphs_hitting_batx_ros.xlsx" in by_blob
     assert "auction_calculator_exports/auc_calc_pitching_oopsy_ros.xlsx" in by_blob
     assert "projections/fangraphs_pitching_atc_pre.xlsx" in by_blob
-    assert "type=rthebatx" in by_blob["ros/fangraphs_hitting_batx_ros.xlsx"]["url"]
+    assert "type=rthebatx" in by_blob["ros/fangraphs_hitting_batx_ros.xlsx"].url
 
 
-def test_refresh_rejects_unsupported_ip_adjustment_system(tmp_path):
-    from update_scripts.refresh_excel_projections import build_refresh_tasks
-
+def test_refresh_rejects_unsupported_ip_adjustment_system():
     config = RunConfig("pre", "atc", "oopsy", ip_adjustment="steamer_pre")
 
     with pytest.raises(ValueError, match="supported projection system"):
         config.validate()
 
 
-def test_eoy_refresh_tasks_use_loader_paths_and_requested_season(tmp_path):
-    from update_scripts.refresh_excel_projections import build_refresh_tasks
+def test_eoy_refresh_tasks_use_loader_paths_and_configured_season():
+    from update_scripts.get_projections_stats import build_selected_datasets
 
-    tasks = build_refresh_tasks(
-        RunConfig("eoy", "eoy", "eoy"), tmp_path, {}, season=2027
+    tasks = build_selected_datasets(
+        RunConfig("eoy", "eoy", "eoy"),
+        {"downloads": {"stats_season": 2027, "stats_min_pa": 42}},
     )
-    by_blob = {task["blob"]: task for task in tasks}
+    by_blob = {task.path: task for task in tasks}
 
     assert set(by_blob) == {
         "stats/fangraphs_hitting_stats.xlsx",
@@ -188,6 +188,59 @@ def test_eoy_refresh_tasks_use_loader_paths_and_requested_season(tmp_path):
         "auction_calculator_exports/auc_calc_hitting_eoy.xlsx",
         "auction_calculator_exports/auc_calc_pitching_eoy.xlsx",
     }
-    stats_query = parse_qs(urlsplit(by_blob["stats/fangraphs_hitting_stats.xlsx"]["url"]).query)
+    stats_query = parse_qs(urlsplit(by_blob["stats/fangraphs_hitting_stats.xlsx"].url).query)
     assert stats_query["season"] == ["2027"]
     assert stats_query["season1"] == ["2027"]
+    assert stats_query["qual"] == ["42"]
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        RunConfig("pre", "atc", "oopsy"),
+        RunConfig("td", "atc", "oopsy"),
+        RunConfig("ros", "batx", "oopsy"),
+        RunConfig("eoy", "eoy", "eoy"),
+        RunConfig("pre", "atc", "oopsy", ip_adjustment="batx"),
+        RunConfig("pre", "atc", "oopsy", ip_adjustment="oopsy"),
+        RunConfig("ros", "batx", "oopsy", ip_adjustment="atc_ros"),
+    ],
+)
+def test_selected_refresh_covers_exact_inputs(config):
+    from update_scripts.get_projections_stats import build_selected_datasets
+
+    cfg = {"downloads": {"stats_season": 2026, "projection_season": 2027}}
+    datasets = build_selected_datasets(config, cfg)
+    assert {item.path for item in datasets} == {
+        path for path, _ in required_input_blobs(config)
+    }
+    assert len(datasets) == len({item.path for item in datasets})
+    for item in datasets:
+        if item.kind == "stats":
+            assert item.season == (2026 if config.period == "eoy" else 2027)
+            assert item.period == config.period
+
+
+def test_selected_refresh_uses_configured_slug_and_shared_downloader(monkeypatch, tmp_path):
+    from update_scripts import get_projections_stats as download
+
+    config = RunConfig("pre", "batx", "oopsy", refresh_projections=True)
+    cfg = {"downloads": {
+        "projection_season": 2027,
+        "projection_systems": {"hitting": {"batx": "custom-slug"}},
+    }}
+    calls = []
+    monkeypatch.setattr(
+        download, "download_dataset",
+        lambda item, root, folder, driver: calls.append((item, root)),
+    )
+
+    result = run_processing(
+        config, tmp_path, lambda *_: "calculated", config_loader=lambda _: cfg
+    )
+
+    assert result == "calculated"
+    assert len(calls) == 4
+    hitter = next(item for item, _ in calls if item.path == "projections/fangraphs_hitting_batx.xlsx")
+    assert parse_qs(urlsplit(hitter.url).query)["type"] == ["custom-slug"]
+    assert all(root == tmp_path for _, root in calls)
