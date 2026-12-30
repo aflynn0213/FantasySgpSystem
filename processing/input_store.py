@@ -45,6 +45,9 @@ def required_input_blobs(config):
     if config.ip_adjustment:
         path = f"projections/fangraphs_pitching_{config.ip_adjustment}.xlsx"
         inputs.append((path, path))
+        if config.period == "pre" and config.mode == "categories":
+            path = f"auction_calculator_exports/auc_calc_pitching_{config.ip_adjustment}.xlsx"
+            inputs.append((path, path))
 
     return list(dict.fromkeys(inputs))
 
