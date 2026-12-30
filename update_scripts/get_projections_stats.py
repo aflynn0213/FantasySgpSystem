@@ -1,6 +1,6 @@
 """Download FanGraphs projections, actual stats, and auction workbooks."""
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import os
 import sys
@@ -254,6 +254,88 @@ def build_datasets(cfg, mode, stats_season=None, projection_season=None):
     return datasets
 
 
+_SELECTED_SYSTEM_SLUGS = {
+    "pre": {"atc": "atc", "oopsy": "oopsy", "batx": "thebatx"},
+    "ros": {"atc": "ratcdc", "oopsy": "roopsydc", "batx": "rthebatx"},
+}
+
+
+def build_selected_datasets(run_config, cfg):
+    """Build the workbooks needed to refresh one validated processing run."""
+    run_config.validate()
+    settings = cfg.get("downloads", {})
+    projection_year = settings.get("projection_season")
+
+    def selected_systems(period, hitter, pitcher):
+        key = "ros_systems" if period == "ros" else "projection_systems"
+        selected = {}
+        for role, name in (("hitting", hitter), ("pitching", pitcher)):
+            configured = settings.get(key, {}).get(role, {})
+            slug = configured.get(name, _SELECTED_SYSTEM_SLUGS[period][name])
+            if not isinstance(slug, str) or not slug.strip():
+                raise ValueError(f"downloads.{key}.{role}.{name} must be a system slug")
+            selected[role] = {name: slug}
+        return {**cfg, "downloads": {**settings, key: selected}}
+
+    if run_config.period == "eoy":
+        datasets = build_datasets(cfg, "eoy")
+    elif run_config.period == "td":
+        selected = selected_systems(
+            "pre", run_config.hitter_system, run_config.pitcher_system
+        )
+        datasets = build_datasets(selected, "preseason")
+        datasets += [
+            replace(item, period="td")
+            for item in build_datasets(cfg, "eoy", stats_season=projection_year)
+            if item.kind == "stats"
+        ]
+    else:
+        period = run_config.period
+        selected = selected_systems(
+            period, run_config.hitter_system, run_config.pitcher_system
+        )
+        if period == "pre":
+            datasets = build_datasets(selected, "preseason")
+        else:
+            datasets = [
+                item for item in build_datasets(
+                    selected, "inseason", stats_season=projection_year
+                )
+                if item.kind != "stats"
+            ]
+
+    if run_config.ip_adjustment:
+        adjustment = run_config.ip_adjustment
+        parts = adjustment.split("_")
+        system = parts[0]
+        period = "ros" if len(parts) == 2 and parts[1] == "ros" else "pre"
+        selected = selected_systems(period, system, system)
+        if period == "ros":
+            adjustment_datasets = build_datasets(
+                selected, "inseason", stats_season=projection_year
+            )
+        else:
+            adjustment_datasets = build_datasets(selected, "preseason")
+        for item in adjustment_datasets:
+            if item.kind == "stats" or "_pitching_" not in item.path:
+                continue
+            if item.kind == "auction" and not (
+                run_config.period == "pre" and run_config.mode == "categories"
+            ):
+                continue
+            folder = "projections" if item.kind == "projection" else "auction_calculator_exports"
+            prefix = "fangraphs" if item.kind == "projection" else "auc_calc"
+            path = f"{folder}/{prefix}_pitching_{adjustment}.xlsx"
+            datasets.append(replace(item, path=path))
+
+    unique = {}
+    for item in datasets:
+        if item.path in unique and unique[item.path].url != item.url:
+            raise ValueError(f"Conflicting refresh inputs for {item.path}")
+        unique[item.path] = item
+    return list(unique.values())
+
+
 def create_driver(download_folder):
     from selenium import webdriver
     from selenium.webdriver.chrome.options import Options
@@ -459,26 +541,8 @@ def download_dataset(dataset, root, download_folder, get_driver):
                     projection_system=dataset.projection_system, period=dataset.period)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", required=True, choices=("preseason", "inseason", "eoy"),
-                        help="preseason: projections; inseason: actual stats + ROS; eoy: completed stats (each includes auction exports)")
-    parser.add_argument("--stats-season", type=int)
-    parser.add_argument("--projection-season", type=int, help="Publication year; FanGraphs projection URLs serve the current release")
-    parser.add_argument("--config", type=Path)
-    parser.add_argument("--dry-run", action="store_true", help="Show files and URLs without login, downloads, or publication")
-    args = parser.parse_args(argv)
-    root = Path(__file__).resolve().parents[1]
-    cfg = load_config(args.config or root / "config.yml")
-    try:
-        datasets = build_datasets(cfg, args.mode, args.stats_season, args.projection_season)
-    except ValueError as exc:
-        parser.error(str(exc))
-    if args.dry_run:
-        for dataset in datasets:
-            print(f"{dataset.path} (season={dataset.season})\n  {dataset.url}")
-        return
-
+def download_datasets(datasets, root, cfg):
+    """Download and publish datasets using one lazily created browser."""
     with use_config(cfg), TemporaryDirectory(prefix="fangraphs-") as directory:
         download_folder = Path(directory).resolve()
         driver = None
@@ -500,6 +564,34 @@ def main(argv=None):
         finally:
             if driver is not None:
                 driver.quit()
+
+
+def refresh_for_run(run_config, repo_root, cfg):
+    datasets = build_selected_datasets(run_config, cfg)
+    download_datasets(datasets, Path(repo_root), cfg)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", required=True, choices=("preseason", "inseason", "eoy"),
+                        help="preseason: projections; inseason: actual stats + ROS; eoy: completed stats (each includes auction exports)")
+    parser.add_argument("--stats-season", type=int)
+    parser.add_argument("--projection-season", type=int, help="Publication year; FanGraphs projection URLs serve the current release")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--dry-run", action="store_true", help="Show files and URLs without login, downloads, or publication")
+    args = parser.parse_args(argv)
+    root = Path(__file__).resolve().parents[1]
+    cfg = load_config(args.config or root / "config.yml")
+    try:
+        datasets = build_datasets(cfg, args.mode, args.stats_season, args.projection_season)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.dry_run:
+        for dataset in datasets:
+            print(f"{dataset.path} (season={dataset.season})\n  {dataset.url}")
+        return
+
+    download_datasets(datasets, root, cfg)
 
 
 if __name__ == "__main__":

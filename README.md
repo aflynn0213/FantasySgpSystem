@@ -407,6 +407,11 @@ the captured defaults (`dc=0`, `adp=1000`, `adptf=30`, `aav=avg_salary`,
 `tiersd=0.15`). Mode-specific position-eligibility thresholds are not implemented.
 Existing output filenames and publication paths remain loader-compatible.
 
+For a selected processing run, `--refresh-projections` refreshes only its
+required workbooks through this downloader. To-date runs use the configured
+projection season for actual stats; end-of-year runs use the configured stats
+season. Without that option, processing uses existing inputs.
+
 Both API and CSV results pass the same dataset validator before replacing a
 workbook or publishing. Invalid API data triggers CSV fallback; invalid fallback
 data raises an error, preserves the previous workbook, and skips publication.
@@ -2335,6 +2340,24 @@ gcloud run deploy sgp-viewer \
 # View logs
 gcloud run jobs executions logs EXECUTION_ID --region us-central1
 ```
+
+The Streamlit viewer also provides a **Run processing** workflow. It submits
+one validated run configuration (period, hitter/pitcher systems, scoring mode,
+and optional settings) to the separate `sgp-processing-job` Cloud Run Job; form
+edits alone do not start an execution. Choose to refresh the selected inputs or
+use existing workbooks. Existing inputs missing from the job container are
+staged from GCS, and available GCS update times are shown in the UI. Refresh
+downloads and publishes only the workbooks needed by the selected run. The job
+is provisioned from the same image as the in-season job, with `python main.py`
+as its command. The per-run JSON configuration is passed as a job argument and
+does not modify `config.yml`. The deployment configuration grants the Streamlit
+service account `roles/run.invoker` on this job and configures its project,
+region, and job name. Processing and viewer deployments must use the same
+project and region. CLI invocations and the existing preseason/in-season
+entrypoints use the same validated processing workflow while retaining their
+existing defaults. The supported periods are `pre`, `td`, `ros`, and `eoy`;
+projection systems for non-EOY periods are `atc`, `oopsy`, and `batx` (EOY uses
+the season-stat inputs).
 
 ### Category Definitions
 
