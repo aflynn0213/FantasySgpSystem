@@ -2,11 +2,6 @@
 
 # Set to false on machines without GCS credentials to skip all uploads/downloads.
 use_gcs: true
-write_database: false
-publication:
-  season: null
-  projection_system: null
-  period: null
 
 # Actual stats and the current projection release can belong to different seasons.
 downloads:

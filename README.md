@@ -375,8 +375,8 @@ python update_scripts/get_projections_stats.py --mode eoy --stats-season 2026
 `--dry-run` previews URLs and destinations without credentials or network access.
 The initial config selects 2026 actual stats and the 2027 projection release.
 For `inseason`, stats and projection seasons must match; update `stats_season`
-when the new season starts, or override it as shown above. Modes determine
-publication periods: `preseason`, `td` for in-season actuals, `ros`, or `eoy`.
+when the new season starts, or override it as shown above. Modes label the
+downloaded datasets as `preseason`, `td` for in-season actuals, `ros`, or `eoy`.
 
 `downloads.projection_systems` selects preseason systems (OOPSY for both roles).
 `downloads.ros_systems` selects in-season systems (BAT X hitters and OOPSY pitchers,
@@ -389,8 +389,8 @@ The existing to-date calculator still requires its preseason input workbooks.
 
 Actual-stat URLs set both `season` and `season1`; end-of-year auction URLs use
 that year as `proj`. Projection and ROS URLs serve FanGraphs' current release;
-`projection_season` labels publication metadata and does not select a historical
-release. Verify the release before changing it. CLI `--stats-season` and
+`projection_season` labels projection workbooks in the dry-run output and does
+not select a historical release. Verify the release before changing it. CLI `--stats-season` and
 `--projection-season` override the corresponding configuration values.
 Auction URLs use configured league teams, roster, categories, and budget.
 `stats_min_pa` and `stats_min_ip` retain thresholds of 100 and 40; set them to 0
@@ -400,12 +400,12 @@ Actual stats, preseason projections, ROS projections, and auction exports reques
 JSON directly, without opening a browser page or logging in. Selenium opens and
 logs in only if an API request or its response validation requires CSV fallback.
 Actual stats fetch every page through `totalCount`, checking pagination
-completeness and required columns before writing. Auction exports also attempt the auction API
-first, with Selenium CSV fallback for request or response-validation failures.
+completeness and required columns before writing. Auction exports also attempt
+the auction API first, with Selenium CSV fallback for request or response-validation failures.
 The API reuses the generated league query, fixes `possrc=games`, and preserves
 the captured defaults (`dc=0`, `adp=1000`, `adptf=30`, `aav=avg_salary`,
 `tiersd=0.15`). Mode-specific position-eligibility thresholds are not implemented.
-Existing output filenames and publication paths remain loader-compatible.
+Existing output filenames and GCS object paths remain loader-compatible.
 
 For a selected processing run, `--refresh-projections` refreshes only its
 required workbooks through this downloader. To-date runs use the configured

@@ -86,8 +86,7 @@ def test_api_fallback_and_publication(monkeypatch, tmp_path, cfg, api_fails, gro
     download.download_dataset(item, tmp_path, tmp_path, Mock())
     assert csv.call_count == int(api_fails)
     assert (tmp_path / item.path).exists()
-    publish.assert_called_once_with(str(tmp_path / item.path), item.path,
-        season=item.season, projection_system=item.projection_system, period=item.period)
+    publish.assert_called_once_with(str(tmp_path / item.path), item.path)
 
 
 def test_publication_failure_does_not_repeat_download(monkeypatch, tmp_path, cfg):
@@ -260,8 +259,7 @@ def test_auction_api_and_fallback(monkeypatch, tmp_path, cfg, mode, role, failur
     frame = pd.read_excel(tmp_path / item.path, dtype={"PlayerId": str})
     assert frame.iloc[0]["Name"] == ("Plain Name" if failure is None else "CSV Name")
     assert frame.iloc[0]["PlayerId"] == "001"
-    publish.assert_called_once_with(str(tmp_path / item.path), item.path,
-        season=item.season, projection_system=item.projection_system, period=item.period)
+    publish.assert_called_once_with(str(tmp_path / item.path), item.path)
 
 
 def test_auction_publication_failure_does_not_trigger_fallback(monkeypatch, tmp_path, cfg):

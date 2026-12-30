@@ -196,7 +196,6 @@ class Dataset:
     url: str
     kind: str
     season: int
-    projection_system: str
     period: str
 
 
@@ -232,10 +231,10 @@ def build_datasets(cfg, mode, stats_season=None, projection_season=None):
             minimum = settings.get("stats_min_pa" if stat == "bat" else "stats_min_ip", 100 if stat == "bat" else 40)
             period = "td" if mode == "inseason" else "eoy"
             datasets.append(Dataset(f"stats/fangraphs_{role}_stats.xlsx",
-                build_stats_url(stat, stats_year, minimum), "stats", stats_year, "actual", period))
+                build_stats_url(stat, stats_year, minimum), "stats", stats_year, period))
         if mode == "eoy":
             datasets.append(Dataset(f"auction_calculator_exports/auc_calc_{role}_eoy.xlsx",
-                build_auction_url(str(stats_year), stat, cfg), "auction", stats_year, "actual", "eoy"))
+                build_auction_url(str(stats_year), stat, cfg), "auction", stats_year, "eoy"))
             continue
 
         is_ros = mode == "inseason"
@@ -248,9 +247,9 @@ def build_datasets(cfg, mode, stats_season=None, projection_season=None):
         for name, slug in systems.items():
             query = urlencode(dict(type=slug, stats=stat, pos="all"))
             datasets.append(Dataset(f"{folder}/fangraphs_{role}_{name}{suffix}.xlsx",
-                f"https://www.fangraphs.com/projections?{query}", "projection", projection_year, name, period))
+                f"https://www.fangraphs.com/projections?{query}", "projection", projection_year, period))
             datasets.append(Dataset(f"auction_calculator_exports/auc_calc_{role}_{name}{suffix}.xlsx",
-                build_auction_url(slug, stat, cfg), "auction", projection_year, name, period))
+                build_auction_url(slug, stat, cfg), "auction", projection_year, period))
     return datasets
 
 
@@ -537,8 +536,7 @@ def download_dataset(dataset, root, download_folder, get_driver):
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
-    publish_dataset(str(path), dataset.path, season=dataset.season,
-                    projection_system=dataset.projection_system, period=dataset.period)
+    publish_dataset(str(path), dataset.path)
 
 
 def download_datasets(datasets, root, cfg):
